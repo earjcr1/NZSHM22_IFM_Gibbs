@@ -520,7 +520,7 @@ def main():
     # the figures that exist, numbered in the order they appear
     FIGS = ['prelim.png', 'nnls/fig_rate_magnitude_nnls.png', 'nnls/fig_slip_rates_nnls.png',
             'nnls/fig_paleo_rates_nnls.png', 'fig_targets_slip.png', 'fig_targets_paleo.png', 'fig_targets_mfd.png'] + [f'{a.prior}/{f}' for f in (
-                'fig_rate_magnitude.png', 'fig_slip_rates.png', 'fig_paleo_rates.png',
+                'fig_rate_magnitude.png', 'fig_slip_rates.png', 'fig_slip_map.png', 'fig_paleo_rates.png',
                 'fig_slip_sections_ruptures_by_magnitude_1.png', 'fig_slip_sections_ruptures_by_magnitude_2.png',
                 'along_strike/Alpine_George_to_Jacksons.png', 'along_strike/Akatore.png')]
     present = [f for f in FIGS if os.path.exists(os.path.join(RUN, f))
@@ -1422,6 +1422,22 @@ def main():
            'posterior-mean section mean (dots), ' + ('in mm/yr, each target\u2019s bar one sd either side.' if ps_phys else
                                                     'in units of its measurement uncertainty.')
            + (xs + ' section means.' if xs else '') + (' Open squares: the reference.' if ref else ''), FW * 0.88)
+    if f'{a.prior}/fig_slip_map.png' in num:          # the slip-rate maps (plot_slip_map.py, since 2026-11-25)
+        zs_ = []
+        for ln_ in (open(os.path.join(RUN, a.prior, 'fig_slip_map.txt')).read().splitlines()[2:]
+                    if os.path.exists(os.path.join(RUN, a.prior, 'fig_slip_map.txt')) else []):
+            try:
+                zs_.append(float(ln_.rsplit(',', 1)[1]))
+            except (ValueError, IndexError):
+                pass
+        zs_ = [z_ for z_ in zs_ if z_ == z_]
+        figure(f'{a.prior}/fig_slip_map.png', 'Posterior: each subsection\u2019s slip rate against its target, its fault '
+               'plane projected to the surface: the posterior mean less the target (mm/yr), their ratio, and where the '
+               'posterior median sits in the target\u2019s own density (as a z-score)'
+               + (f'; |z| above 2 for {sum(abs(z_) > 2 for z_ in zs_):,} of {len(zs_):,} subsections and above 3 for '
+                  f'{sum(abs(z_) > 3 for z_ in zs_):,}' if zs_ else '')
+               + ('. Lower row: the reference against the same targets.' if ref else '.')
+               + ' Targets: each density\u2019s mode, with the slip-rate factor; grey: no slip-rate row.', FW, max_h=19 * cm)
     figure(f'{a.prior}/fig_paleo_rates.png', 'Posterior: each paleo row\u2019s target against its posterior-mean prediction '
            '(dots)' + (', in events per year, each target\u2019s bars its site\u2019s own 15.9\u201384.1% and 2.3\u201397.7% '
                        'ranges.' if pp_phys else '.') + (xs + ' predictions.' if xs else '') + (' Open squares: the reference.' if ref else ''),
