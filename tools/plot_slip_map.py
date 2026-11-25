@@ -27,7 +27,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cru_common import (find_rupture_set, load_problem, reference_list, run_predictions, slip_pdf_modes)  # noqa: E402
-from eepas_region import surface  # noqa: E402  (each fault plane projected to the surface)
+from csep_region import surface  # noqa: E402  (each fault plane projected to the surface)
 
 NZ_OUTLINE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'nz_coastline.txt')   # LINZ, CC BY 4.0
 # OpenSHA's SlipRatePlots colour scale: dark blue, blue, light blue, white, orange, dark orange, dark red

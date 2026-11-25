@@ -141,7 +141,7 @@ def check_alignment(P, mag, ptr, idx, slip_block, bins_block, lowest, width):
     S = np.flatnonzero(P['block'] == P['block_names'].index(slip_block))
     GS, orig_S = G[S].tocsc(), kr[S]
     has_row = np.zeros(max(int(idx.max()) + 1, int(orig_S.max()) + 1), bool)
-    has_row[orig_S] = True                               # the subsections with a slip-rate row (EEPAS_REGION, 2026-11-26,
+    has_row[orig_S] = True                               # the subsections with a slip-rate row (CSEP_REGION, 2026-11-26,
     exp = lambda c: np.sort([i for i in idx[ptr[kc[c]]:ptr[kc[c] + 1]] if has_row[i]])   # leaves out those outside the region)
     bad = [c for c in range(G.shape[1]) if not np.array_equal(np.sort(orig_S[GS.indices[GS.indptr[c]:GS.indptr[c + 1]]]),
                                                                exp(c))]

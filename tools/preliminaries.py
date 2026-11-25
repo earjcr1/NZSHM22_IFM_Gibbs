@@ -65,8 +65,8 @@ def say(*a):
 
 # --------------------------------------------------------------------------- cleaning
 def clean(A, d, huge, drop_empty_rows=True, force_soft=True, drop_rows=(), drop_cols=()):
-    """0) remove drop_rows and drop_cols (EEPAS_REGION's: the slip-rate rows of the subsections, and the ruptures,
-    entirely outside the hybrid-EEPAS region); a row left empty by them alone goes too, as an empty row;
+    """0) remove drop_rows and drop_cols (CSEP_REGION's: the slip-rate rows of the subsections, and the ruptures,
+    entirely outside the CSEP region); a row left empty by them alone goes too, as an empty row;
     1) remove the penalty rows (any |entry| > huge) from G and d, and the parameters (columns) they apply to;
     1b) after the slip-rate rows (which end at the first zero-forcing row), a row with a target of 0 and a single entry
     left is a soft zero-forcing penalty on that parameter: if force_soft, the parameter is forced to zero as the penalty
@@ -447,9 +447,9 @@ def main():
                     help='the assumed fraction of each fault\'s slip rate the ruptures take up, scaling each slip-rate '
                          'distribution as a whole, target and sd alike (default: the inputs\' own, 0.8 in NZSHM22; the '
                          'inputs put it on their targets only); with --cfm-sliprates only')
-    ap.add_argument('--eepas-region', action='store_true',
-                    help='leave out the subsections and ruptures entirely outside the hybrid-EEPAS region (EEPAS_REGION, '
-                    'eepas_region.py): the outside subsections\' slip-rate rows and the ruptures with no subsection inside; '
+    ap.add_argument('--csep-region', action='store_true',
+                    help='leave out the subsections and ruptures entirely outside the CSEP region (CSEP_REGION, '
+                    'csep_region.py): the outside subsections\' slip-rate rows and the ruptures with no subsection inside; '
                     'a rupture partly outside stays, its magnitude and bin from its whole area; needs --from-rupture-set')
     ap.add_argument('--keep-empty-rows', action='store_true',
                     help='keep all-zero rows (same posterior; N and a constant chi^2 change)')
@@ -583,19 +583,19 @@ def main():
         raise SystemExit('--cfm-rate-links needs --cfm-template-rho (the correlation)')
 
     drop_r = drop_c = ()
-    if args.eepas_region:                                # EEPAS_REGION (2026-11-26): what lies entirely outside the region
+    if args.csep_region:                                # CSEP_REGION (2026-11-26): what lies entirely outside the region
         if not args.from_rupture_set:
-            raise SystemExit('--eepas-region needs --from-rupture-set (the subsections\' geometry and the slip-rate rows\' order)')
-        from eepas_region import outside
+            raise SystemExit('--csep-region needs --from-rupture-set (the subsections\' geometry and the slip-rate rows\' order)')
+        from csep_region import outside, KEEP
         t_e = time.time()
         o_e = outside(args.from_rupture_set)
         if len(o_e['rup']) != A.shape[1]:
-            raise SystemExit(f'--eepas-region: the inputs have {A.shape[1]} ruptures and the rupture set {len(o_e["rup"])}')
+            raise SystemExit(f'--csep-region: the inputs have {A.shape[1]} ruptures and the rupture set {len(o_e["rup"])}')
         drop_r, drop_c = np.flatnonzero(o_e['sec']), np.flatnonzero(o_e['rup'])   # row i is subsection i's slip rate
-        say(f'== the hybrid-EEPAS region (--eepas-region, eepas_region.py; {time.time() - t_e:.0f}s): {len(drop_r)} of '
-            f'{len(o_e["sec"])} subsections entirely outside it (their fault planes projected to the surface touch no cell '
-            f'of the grid), their slip-rate rows left out; {len(drop_c):,} of {A.shape[1]:,} ruptures entirely outside, '
-            f'left out (written as 0); ruptures partly outside kept')
+        say(f'== the CSEP region (--csep-region, csep_region.py; {time.time() - t_e:.0f}s): {len(drop_r)} of '
+            f'{len(o_e["sec"])} subsections entirely outside it (their traces touch no cell of the grid), their slip-rate rows left out; {len(drop_c):,} of {A.shape[1]:,} ruptures entirely outside, '
+            f'left out (written as 0); ruptures partly outside kept, and the whole of '
+            f'{", ".join(KEEP)} ({o_e["kept_whole"]} subsections)')
         say('   outside: ' + ', '.join(f'{a_} {b_}' for a_, b_ in o_e['parents']))
     G, d, keep_r, keep_c, info = clean(A, d_raw, args.huge, not args.keep_empty_rows, not args.keep_soft_penalties,
                                        drop_r, drop_c)
@@ -907,7 +907,7 @@ def main():
                  cfm_rate_links=True if args.cfm_rate_links else None,
                  sections_by_fault=True if par_s is not None else None,
                  slip_along='tapered' if W_taper is not None else None,
-                 moment_constant=args.moment_constant, eepas_region=True if args.eepas_region else None)
+                 moment_constant=args.moment_constant, csep_region=True if args.csep_region else None)
     say(f'   saved cleaned problem -> {args.out}   ({time.time() - t0:.1f}s)')
     say('   magnitude-bin rows, checked on the saved problem: ' + check_bin_rows(load_problem(args.out), args.bins_block))
     if args.bins_block in bnames:                  # the bins' edges against the ruptures' magnitudes, when a rupture set is at hand

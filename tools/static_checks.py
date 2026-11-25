@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = ['notebook_steps.py', 'styron_factor.py', 'plot_along_strike.py', 'gibbs.py', 'cru_common.py', 'preliminaries.py', 'block_fit.py', 'summarize_runs.py', 'compare_runs.py', 'compare_priors.py', 'select_draws.py', 'plot_rate_magnitude.py', 'plot_slip_rates.py', 'plot_paleo_rates.py', 'plot_slip_sections.py', 'check_convergence.py', 'make_tables.py', 'make_solution.py', 'plate_rate.py', 'paleo_misfit.py', 'cfm_sliprates.py', 'best_fit_as_fitted.py', 'timeframe_sliprates.py', 'mfd_gr.py', 'run_config.py', 'run_plan.py', 'plot_targets.py', 'dispersed_starts.py', 'covariance.py', 'rupture_set_inputs.py', 'fault_polygons.py', 'trace_slip_rows.py', 'split_merge.py', 'compare_reps.py', 'sparsify_kept.py', 'checkup.py', 'sbc.py', 'plot_slip_map.py', 'eepas_region.py']
+SCRIPTS = ['notebook_steps.py', 'styron_factor.py', 'plot_along_strike.py', 'gibbs.py', 'cru_common.py', 'preliminaries.py', 'block_fit.py', 'summarize_runs.py', 'compare_runs.py', 'compare_priors.py', 'select_draws.py', 'plot_rate_magnitude.py', 'plot_slip_rates.py', 'plot_paleo_rates.py', 'plot_slip_sections.py', 'check_convergence.py', 'make_tables.py', 'make_solution.py', 'plate_rate.py', 'paleo_misfit.py', 'cfm_sliprates.py', 'best_fit_as_fitted.py', 'timeframe_sliprates.py', 'mfd_gr.py', 'run_config.py', 'run_plan.py', 'plot_targets.py', 'dispersed_starts.py', 'covariance.py', 'rupture_set_inputs.py', 'fault_polygons.py', 'trace_slip_rows.py', 'split_merge.py', 'compare_reps.py', 'sparsify_kept.py', 'checkup.py', 'sbc.py', 'plot_slip_map.py', 'csep_region.py']
 TOOLS = ['run_nb.py', 'run_quick_checks.sh', 'static_checks.py', 'compare_mfd.py', 'psis.py']
 DOCS = ['docs/CLAUDE.md', 'docs/REPORT.md', 'docs/TESTING.md', 'docs/sampler-design.md']
 DROOT = ROOT if os.path.isdir(os.path.join(ROOT, 'docs')) else os.path.dirname(os.path.abspath(ROOT))   # where docs/ is
@@ -520,16 +520,16 @@ check(re.findall(r'^MOMENT_CONSTANT = (\S+)', cells[0][1], re.M) == ['9.05'] and
       "rupture_slips, checked to give the file at 9.05), recorded in the problem and read by every slip reader; run name "
       "_mc<c>; in the summary's settings table (not the figures', which keep their size)")
 
-check(re.findall(r'^EEPAS_REGION = (\S+)', cells[0][1], re.M) == ['True'] and "'--eepas-region'" in STEPS
-      and "eepas_region=g.get('EEPAS_REGION', False)" in STEPS and "'_eepas'" in src['run_config.py']
-      and '\ndef outside(' in src['eepas_region.py'] and "args.eepas_region" in src['preliminaries.py']
-      and "drop_rows=(), drop_cols=()" in src['preliminaries.py'] and "eepas_region=bool(z['eepas_region'])" in src['cru_common.py']
-      and "'EEPAS_REGION'" in open(f'{ROOT}/tools/make_summary_pdf.py').read()
-      and 'EEPAS_REGION' in open(f'{DROOT}/docs/REPORT.md').read() and 'EEPAS_REGION' in open(f'{DROOT}/docs/CLAUDE.md').read(),
-      "notebook EEPAS_REGION = True (2026-11-26, the user's request): cleaning leaves out the subsections entirely outside the "
-      "hybrid-EEPAS region (their fault planes projected to the surface touching no cell of the gridded seismicity's grid; "
-      "eepas_region.py) and the ruptures with no subsection inside (written as 0); a rupture partly outside kept, its "
-      "magnitude and bin from its whole area; recorded in the problem; run name _eepas when on; in the summary's settings "
+check(re.findall(r'^CSEP_REGION = (\S+)', cells[0][1], re.M) == ['True'] and "'--csep-region'" in STEPS
+      and "csep_region=g.get('CSEP_REGION', False)" in STEPS and "'_csep'" in src['run_config.py']
+      and '\ndef outside(' in src['csep_region.py'] and "args.csep_region" in src['preliminaries.py']
+      and "drop_rows=(), drop_cols=()" in src['preliminaries.py'] and "csep_region=bool(z['csep_region'])" in src['cru_common.py']
+      and "'CSEP_REGION'" in open(f'{ROOT}/tools/make_summary_pdf.py').read()
+      and 'CSEP_REGION' in open(f'{DROOT}/docs/REPORT.md').read() and 'CSEP_REGION' in open(f'{DROOT}/docs/CLAUDE.md').read(),
+      "notebook CSEP_REGION = True (2026-11-26, the user's request): cleaning leaves out the subsections entirely outside the "
+      "CSEP region (their traces touching no cell of the gridded seismicity's grid, the user's choice; "
+      "csep_region.py) and the ruptures with no subsection inside (written as 0); a rupture partly outside kept, its "
+      "magnitude and bin from its whole area; recorded in the problem; run name _csep when on; in the summary's settings "
       "table (not the figures'); documented in REPORT.md and CLAUDE.md; run_quick_checks.sh pins it off")
 
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
@@ -570,7 +570,7 @@ for s_ in MODEL_SETTINGS:
 check(not _gaps, f'the {len(MODEL_SETTINGS)} model settings are each defined, recorded, in FIGURE_SETTINGS, in RUN_NAME, in the '
       'summary PDF and documented (the configuration cell\'s comment, REPORT.md, CLAUDE.md)' + (': ' + '; '.join(_gaps) if _gaps else ''))
 _pin = re.search(r'PIN=\((.*?)\)\s+#', open(f'{ROOT}/tools/run_quick_checks.sh').read(), re.S).group(1)
-_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'EEPAS_REGION', 'SLIP_SUM',
+_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SLIP_SUM',
                             'DOWN_THE_MIDDLE', 'FLOOR', 'RUN_PLAN', 'TARGETS')
              if f'{s_}=' not in _pin]
 check(not _unpinned, 'run_quick_checks.sh pins every setting its reference values depend on'

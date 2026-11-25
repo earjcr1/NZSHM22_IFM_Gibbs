@@ -72,8 +72,8 @@ def setup(g):
     mc = g.get('MOMENT_CONSTANT', 9.05)
     _check(num(mc) and 8.5 <= mc <= 9.5, 'MOMENT_CONSTANT', mc,
            "give the constant c in M0 = 10^(1.5 Mw + c) N m: 9.05 (NZSHM22's, the rupture set's own slips) or e.g. 9.1")
-    _check(isinstance(g.get('EEPAS_REGION', False), bool), 'EEPAS_REGION', g.get('EEPAS_REGION'),
-           'use True (the subsections and ruptures entirely outside the hybrid-EEPAS region left out) or False')
+    _check(isinstance(g.get('CSEP_REGION', False), bool), 'CSEP_REGION', g.get('CSEP_REGION'),
+           'use True (the subsections and ruptures entirely outside the CSEP region left out) or False')
     _check(isinstance(g['DATATYPES_EQUAL'], bool), 'DATATYPES_EQUAL', g['DATATYPES_EQUAL'],
            'use True (the slip rates, MFD bins and paleo rates counting equally) or False')
     tau = g['MFD_GR_TAU']
@@ -148,7 +148,7 @@ def record_config(**more):
             mfd_gr=g['MFD_GR'] and g['MFD_GR_SPEC'], misfit_paleo=g['MISFIT_PALEO'], mfd_monotonic=g['MFD_MONOTONIC'],
             mfd_gr_tau=g['MFD_GR_TAU'] if g['MFD_GR'] else None, slip_along=g['SLIP_ALONG_RUPTURE'],
             moment_constant=g.get('MOMENT_CONSTANT', 9.05),
-            eepas_region=g.get('EEPAS_REGION', False),   # EEPAS_REGION (2026-11-26); off for notebooks from before it
+            csep_region=g.get('CSEP_REGION', False),   # CSEP_REGION (2026-11-26); off for notebooks from before it
             datatypes_equal=g['DATATYPES_EQUAL'],
             plate_rate=g['PLATE_RATE'] and g['SLIP_RATE_FACTOR'] or None, paleo_misfit=g['PALEO_MISFIT'],
             mfd_misfit=g['MFD_MISFIT'], slip_misfit=g['SLIP_MISFIT'], cfm_sliprates=g['CFM_SLIPRATES'], cfm_file=g['CFM_CSV'],
@@ -300,7 +300,7 @@ def _cleaned_settings():
     p = load_problem('cru_clean.npz')
     return (p['slip_sections'], p['mfd_uncertainty'], p['cfm_sliprates'] is not None, p['slip_rate_factor'],
             p['slip_sd_multiplier'], tuple((p['cfm_sliprates'] or [])[5:7]), p['slip_along'], p['moment_constant'],
-            p['eepas_region'])
+            p['csep_region'])
 
 
 def cleaning_args():
@@ -332,8 +332,8 @@ def cleaning_args():
         a += ['--slip-along', 'tapered', '--rupture-set', g['RUPTURE_DIR']]
     if g.get('MOMENT_CONSTANT', 9.05) != 9.05:         # MOMENT_CONSTANT (2026-11-25): the average slips rebuilt with it
         a += ['--moment-constant', str(g['MOMENT_CONSTANT'])]
-    if g.get('EEPAS_REGION', False):                   # EEPAS_REGION (2026-11-26): what lies entirely outside the region left out
-        a += ['--eepas-region']
+    if g.get('CSEP_REGION', False):                   # CSEP_REGION (2026-11-26): what lies entirely outside the region left out
+        a += ['--csep-region']
     a += ['--slip-rate-factor', str(g['SLIP_RATE_FACTOR']), '--rupture-set', g['RUPTURE_DIR']]   # on the CFM's split normals
     return a
 

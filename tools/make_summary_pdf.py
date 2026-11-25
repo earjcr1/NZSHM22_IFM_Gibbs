@@ -155,7 +155,7 @@ def main():
     gwts = bool(cfg.get('datatypes_equal'))            # DATATYPES_EQUAL (2026-11-18): the data types weighted to count equally
     dsr = cfg.get('slip_along') or 'uniform'          # SLIP_ALONG_RUPTURE (2026-11-17): each rupture's slip along it
     mcon = float(cfg.get('moment_constant') or 9.05)  # MOMENT_CONSTANT (2026-11-25): c in M0 = 10^(1.5 Mw + c)
-    eepr = bool(cfg.get('eepas_region'))              # EEPAS_REGION (2026-11-26): what lies entirely outside the region left out
+    eepr = bool(cfg.get('csep_region'))              # CSEP_REGION (2026-11-26): what lies entirely outside the region left out
     mfdgr = cfg.get('mfd_gr') or None                  # MFD_GR (2026-11-17): each bin's target PDF from (b, N) pairs
     if mfdgr:
         _g = str(mfdgr).split(',')
@@ -852,10 +852,10 @@ def main():
            '(\u03bc 3\u00d710\u00b9\u2070 Pa, M = log\u2081\u2080 A + 4.2, A in km\u00b2): '
            + ('NZSHM22\u2019s, the rupture set\u2019s own slips' if mcon == 9.05 else
               f'every slip {10 ** (mcon - 9.05):.3f} times the rupture set\u2019s (NZSHM22\u2019s 9.05)')],
-          ['EEPAS_REGION', str(eepr), 'the subsections and ruptures entirely outside the hybrid-EEPAS region (the gridded '
+          ['CSEP_REGION', str(eepr), 'the subsections and ruptures entirely outside the CSEP region (the gridded '
            'seismicity\u2019s footprint) left out: the outside subsections\u2019 slip rates and the ruptures with no '
            'subsection inside (written as 0); a rupture partly outside kept, its magnitude from its whole area'
-           if eepr else 'every subsection and rupture of the rupture set, inside the hybrid-EEPAS region or not']] + [
+           if eepr else 'every subsection and rupture of the rupture set, inside the CSEP region or not']] + [
            ['CROSS_SECTIONS', repr(xsec), 'the strips of cross-sections perpendicular to the plate motion that SLIP_SUM '
             + ('and PLATE_RATE use' if plate and pxsec == xsec else 'uses') + f', 8.5 km wide {xsec_txt}'
             + (' (PLATE_RATE’s cap applies to every strip, over all of New Zealand)' if plate and pxsec != xsec else '')],

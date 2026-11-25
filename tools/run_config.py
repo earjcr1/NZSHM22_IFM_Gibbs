@@ -120,7 +120,7 @@ def run_name(g, d):
             + ('_dsrtapered' if S['SLIP_ALONG_RUPTURE'] == 'tapered' else '')
             + (f"_splitmerge{d['SPLIT_MERGE']}" if d.get('SPLIT_MERGE') else '')
             + (f"_mc{S['MOMENT_CONSTANT']:g}" if S.get('MOMENT_CONSTANT', 9.05) != 9.05 else '')
-            + ('_eepas' if S.get('EEPAS_REGION') else '')     # EEPAS_REGION (2026-11-26): on by default, named when on
+            + ('_csep' if S.get('CSEP_REGION') else '')     # CSEP_REGION (2026-11-26): on by default, named when on
             + ('_mfdgrb' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_B']) + 'N' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_N5'])
                + 's' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_NSCALE'])
                + ('m' + '-'.join(f'{x_:g}' for x_ in (MAGUNCERT if S['RECONSIDER_MAGUNCERT'] is True else S['RECONSIDER_MAGUNCERT']))
