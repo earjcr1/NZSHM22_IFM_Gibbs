@@ -155,6 +155,7 @@ def main():
     gwts = bool(cfg.get('datatypes_equal'))            # DATATYPES_EQUAL (2026-11-18): the data types weighted to count equally
     dsr = cfg.get('slip_along') or 'uniform'          # SLIP_ALONG_RUPTURE (2026-11-17): each rupture's slip along it
     mcon = float(cfg.get('moment_constant') or 9.05)  # MOMENT_CONSTANT (2026-11-25): c in M0 = 10^(1.5 Mw + c)
+    smrg = int(cfg.get('split_merge') or 0)          # SPLIT_MERGE (a notebook setting since 2026-11-26): split/merge moves
     eepr = bool(cfg.get('csep_region'))              # CSEP_REGION (2026-11-26): what lies entirely outside the region left out
     mfdgr = cfg.get('mfd_gr') or None                  # MFD_GR (2026-11-17): each bin's target PDF from (b, N) pairs
     if mfdgr:
@@ -521,7 +522,7 @@ def main():
     # the figures that exist, numbered in the order they appear
     FIGS = ['prelim.png', 'nnls/fig_rate_magnitude_nnls.png', 'nnls/fig_slip_rates_nnls.png',
             'nnls/fig_paleo_rates_nnls.png', 'fig_targets_slip.png', 'fig_targets_paleo.png', 'fig_targets_mfd.png'] + [f'{a.prior}/{f}' for f in (
-                'fig_rate_magnitude.png', 'fig_slip_rates.png', 'fig_slip_map.png', 'fig_paleo_rates.png',
+                'fig_rate_magnitude.png', 'fig_slip_rates.png', 'fig_slip_map.png', 'fig_paleo_rates.png', 'fig_paleo_map.png',
                 'fig_slip_sections_ruptures_by_magnitude_1.png', 'fig_slip_sections_ruptures_by_magnitude_2.png',
                 'along_strike/Alpine_George_to_Jacksons.png', 'along_strike/Akatore.png')]
     present = [f for f in FIGS if os.path.exists(os.path.join(RUN, f))
@@ -855,7 +856,10 @@ def main():
           ['CSEP_REGION', str(eepr), 'the subsections and ruptures entirely outside the CSEP region (the gridded '
            'seismicity\u2019s footprint) left out: the outside subsections\u2019 slip rates and the ruptures with no '
            'subsection inside (written as 0); a rupture partly outside kept, its magnitude from its whole area'
-           if eepr else 'every subsection and rupture of the rupture set, inside the CSEP region or not']] + [
+           if eepr else 'every subsection and rupture of the rupture set, inside the CSEP region or not'],
+          ['SPLIT_MERGE', f'{smrg:g}', f'{smrg:,} split/merge proposals per chain per sweep (gibbs.py --split-merge): one '
+           'rupture\u2019s rate moved to two shorter ruptures that make it up, or back; they change how fast the sampler '
+           'mixes, not the posterior' if smrg else 'no split/merge moves']] + [
            ['CROSS_SECTIONS', repr(xsec), 'the strips of cross-sections perpendicular to the plate motion that SLIP_SUM '
             + ('and PLATE_RATE use' if plate and pxsec == xsec else 'uses') + f', 8.5 km wide {xsec_txt}'
             + (' (PLATE_RATE’s cap applies to every strip, over all of New Zealand)' if plate and pxsec != xsec else '')],
@@ -1447,6 +1451,22 @@ def main():
            '(dots)' + (', in events per year, each target\u2019s bars its site\u2019s own 15.9\u201384.1% and 2.3\u201397.7% '
                        'ranges.' if pp_phys else '.') + (xs + ' predictions.' if xs else '') + (' Open squares: the reference.' if ref else ''),
            FW * 0.88 if pp_phys else FW * 0.6, max_h=15 * cm)
+    if f'{a.prior}/fig_paleo_map.png' in num:        # the paleo sites' map (plot_paleo_map.py, since 2026-11-26)
+        zp_, zr_ = [], []
+        f_ = os.path.join(RUN, a.prior, 'fig_paleo_map.txt')
+        for ln_ in (open(f_).read().splitlines()[2:] if os.path.exists(f_) else []):
+            v_ = ln_.split(',')
+            try:
+                zp_.append(float(v_[6]))
+                if len(v_) > 8:
+                    zr_.append(float(v_[8]))
+            except (ValueError, IndexError):
+                pass
+        cnt_ = lambda zs: f'|z| above 1 at {sum(abs(x_) > 1 for x_ in zs)} and above 2 at {sum(abs(x_) > 2 for x_ in zs)} of {len(zs)} sites'
+        figure(f'{a.prior}/fig_paleo_map.png', 'Posterior: each paleo site on the map (after NZSHM22\u2019s solution reports), '
+               'coloured by where the posterior median\u2019s event rate sits in the site\u2019s own target density, as a '
+               'z-score from \u22122 to 2' + (f': {cnt_(zp_)}' if zp_ else '')
+               + (f'. Right: the reference against the same densities, {cnt_(zr_)}.' if zr_ else '.'), FW, max_h=14 * cm)
 
     fig_ss = [f'{a.prior}/{f}' for f in ('fig_slip_sections.png', 'fig_slip_sections_ruptures_1.png',
                                           'fig_slip_sections_ruptures_2.png', 'fig_slip_sections_ruptures_by_magnitude_1.png',

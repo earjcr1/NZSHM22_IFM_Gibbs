@@ -388,7 +388,7 @@ def gibbs_args(out, seed, plan, keep=True, init=None):
                                                       # 2026-11-25, sparse; 1000 before)
     a += ['--swap-cos', 0.99, '--swap-cos-cross', 0.99,   # swaps between near-duplicates, one threshold within a bin and across
           '--hyper-every', plan.get('hyper_every', 1), '--all-positive']
-    if g.get('SPLIT_MERGE'):                           # run_nb.py SPLIT_MERGE=N only (2026-11-25): split/merge moves
+    if g.get('SPLIT_MERGE'):                           # SPLIT_MERGE (a notebook setting since 2026-11-26): split/merge moves
         a += ['--split-merge', g['SPLIT_MERGE'], '--rupture-set', g['RUPTURE_DIR']]
     return a + _terms(gibbs=True)
 

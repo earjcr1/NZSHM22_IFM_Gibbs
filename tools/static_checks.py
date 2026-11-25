@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = ['notebook_steps.py', 'styron_factor.py', 'plot_along_strike.py', 'gibbs.py', 'cru_common.py', 'preliminaries.py', 'block_fit.py', 'summarize_runs.py', 'compare_runs.py', 'compare_priors.py', 'select_draws.py', 'plot_rate_magnitude.py', 'plot_slip_rates.py', 'plot_paleo_rates.py', 'plot_slip_sections.py', 'check_convergence.py', 'make_tables.py', 'make_solution.py', 'plate_rate.py', 'paleo_misfit.py', 'cfm_sliprates.py', 'best_fit_as_fitted.py', 'timeframe_sliprates.py', 'mfd_gr.py', 'run_config.py', 'run_plan.py', 'plot_targets.py', 'dispersed_starts.py', 'covariance.py', 'rupture_set_inputs.py', 'fault_polygons.py', 'trace_slip_rows.py', 'split_merge.py', 'compare_reps.py', 'sparsify_kept.py', 'checkup.py', 'sbc.py', 'plot_slip_map.py', 'csep_region.py']
+SCRIPTS = ['notebook_steps.py', 'styron_factor.py', 'plot_along_strike.py', 'gibbs.py', 'cru_common.py', 'preliminaries.py', 'block_fit.py', 'summarize_runs.py', 'compare_runs.py', 'compare_priors.py', 'select_draws.py', 'plot_rate_magnitude.py', 'plot_slip_rates.py', 'plot_paleo_rates.py', 'plot_slip_sections.py', 'check_convergence.py', 'make_tables.py', 'make_solution.py', 'plate_rate.py', 'paleo_misfit.py', 'cfm_sliprates.py', 'best_fit_as_fitted.py', 'timeframe_sliprates.py', 'mfd_gr.py', 'run_config.py', 'run_plan.py', 'plot_targets.py', 'dispersed_starts.py', 'covariance.py', 'rupture_set_inputs.py', 'fault_polygons.py', 'trace_slip_rows.py', 'split_merge.py', 'compare_reps.py', 'sparsify_kept.py', 'checkup.py', 'sbc.py', 'plot_slip_map.py', 'csep_region.py', 'plot_paleo_map.py']
 TOOLS = ['run_nb.py', 'run_quick_checks.sh', 'static_checks.py', 'compare_mfd.py', 'psis.py']
 DOCS = ['docs/CLAUDE.md', 'docs/REPORT.md', 'docs/TESTING.md', 'docs/sampler-design.md']
 DROOT = ROOT if os.path.isdir(os.path.join(ROOT, 'docs')) else os.path.dirname(os.path.abspath(ROOT))   # where docs/ is
@@ -325,11 +325,11 @@ check(re.findall(r'^KEPT_DRAWS = (\S+)', cells[0][1], re.M) == ["'all'"] and "'-
 check('void splitmerge_run(' in src['gibbs.py'] and "ap.add_argument('--split-merge', type=int, default=0" in src['gibbs.py']
       and "ok &= selftest_splitmerge('gauss')" in src['gibbs.py'] and "ok &= selftest_splitmerge('curve')" in src['gibbs.py']
       and 'ok &= selftest_splitmerge_counts()' in src['gibbs.py'] and 'def find_triples(' in src['split_merge.py']
-      and not re.search(r'^SPLIT_MERGE = ', cells[0][1], re.M) and "if g.get('SPLIT_MERGE'):" in STEPS
-      and "fixed['SPLIT_MERGE'] = ov.get('SPLIT_MERGE', 0)" in src['run_config.py'],
+      and re.findall(r'^SPLIT_MERGE = (\S+)', cells[0][1], re.M) == ['1000'] and "if g.get('SPLIT_MERGE'):" in STEPS
+      and "fixed['SPLIT_MERGE'] = g.get('SPLIT_MERGE', 0)" in src['run_config.py'] and "'SPLIT_MERGE'" in open(f'{ROOT}/tools/make_summary_pdf.py').read(),
       "split/merge moves (2026-11-24, the user's request): gibbs.py --split-merge N (the triples from split_merge.py), off "
-      "unless given; three self-tests in the full set; not a notebook setting (no gain for the slow bins at 630k, the user's "
-      "choice), only run_nb.py SPLIT_MERGE=N (2026-11-25, to test it on the regional slow mode)")
+      "unless given; three self-tests in the full set; not a notebook setting at first (no gain for the slow bins at 630k), "
+      "run_nb.py SPLIT_MERGE=N from 2026-11-25; notebook SPLIT_MERGE = 1000 since 2026-11-26 (the user's request, after the matched control run); in the summary's settings table")
 check("ap.add_argument('--fractions-on', default='drawn', choices=['collapsed', 'drawn']" in src['gibbs.py']
       and 'void ss_collapse(' in src['gibbs.py'] and 'static inline double ssc_odds(' in src['gibbs.py']
       and src['gibbs.py'].count('ok &= selftest_collapse(') == 2 and 'ok &= selftest_spikeslab(collapse=True)' in src['gibbs.py']
@@ -383,13 +383,13 @@ check('\ndef paleo_data(' in src['paleo_misfit.py'] and '\ndef map_sites(' in sr
       'paleo sites: the rupture set\'s paleo_constraint_data.json, or, for a rupture set made without an inversion, '
       'data/paleo_constraint_data.json\'s sites mapped onto its subsections as NZSHM22 maps them (nearest trace within '
       '5.25 km; paleo_misfit.paleo_data; reproduces the 19k, 211k and 630k solutions\' files exactly)')
-check(sum(c.count('*ref_args()') for c in [NBALL]) == 6 and '\ndef reference_rates(' in src['cru_common.py']
+check(sum(c.count('*ref_args()') for c in [NBALL]) == 7 and '\ndef reference_rates(' in src['cru_common.py']
       and '\ndef reference_solutions(' in STEPS and 'MAX_REFERENCES = 2' in STEPS and '\ndef reference_list(' in src['cru_common.py']
       and all("'--reference'" in src[sc] for sc in ('plot_slip_rates.py', 'plot_paleo_rates.py', 'plot_rate_magnitude.py',
-                                                    'plot_slip_map.py')),
+                                                    'plot_slip_map.py', 'plot_paleo_map.py')),
       'the fit figures take --reference (cru_common.reference_rates, up to twice: reference_list), and the notebook passes '
       'up to two OpenSHA solutions found in DATA_DIR to all of them (notebook_steps.reference_solutions, 2026-11-23; the '
-      'posterior\'s; no best fit since 2026-11-21; the slip-rate maps draw the one with the smallest MFD sd multiplier)')
+      'posterior\'s; no best fit since 2026-11-21; the slip-rate and paleo maps draw the one with the smallest MFD sd multiplier)')
 check(all('axis_span(' in src[sc] for sc in ('plot_slip_rates.py', 'plot_paleo_rates.py'))
       and 'best_fit_rates(' in src['plot_rate_magnitude.py'] and '\ndef axis_span(' in src['cru_common.py'],
       'the fit figures take fixed axes from the targets and the best fit (cru_common.axis_span, best_fit_rates)')
@@ -570,7 +570,7 @@ for s_ in MODEL_SETTINGS:
 check(not _gaps, f'the {len(MODEL_SETTINGS)} model settings are each defined, recorded, in FIGURE_SETTINGS, in RUN_NAME, in the '
       'summary PDF and documented (the configuration cell\'s comment, REPORT.md, CLAUDE.md)' + (': ' + '; '.join(_gaps) if _gaps else ''))
 _pin = re.search(r'PIN=\((.*?)\)\s+#', open(f'{ROOT}/tools/run_quick_checks.sh').read(), re.S).group(1)
-_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SLIP_SUM',
+_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'SLIP_SUM',
                             'DOWN_THE_MIDDLE', 'FLOOR', 'RUN_PLAN', 'TARGETS')
              if f'{s_}=' not in _pin]
 check(not _unpinned, 'run_quick_checks.sh pins every setting its reference values depend on'
