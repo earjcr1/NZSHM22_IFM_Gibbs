@@ -140,14 +140,17 @@ def check_alignment(P, mag, ptr, idx, slip_block, bins_block, lowest, width):
         raise SystemExit(f'the cleaned problem has no row block {slip_block!r} (--slip-block)')
     S = np.flatnonzero(P['block'] == P['block_names'].index(slip_block))
     GS, orig_S = G[S].tocsc(), kr[S]
+    has_row = np.zeros(max(int(idx.max()) + 1, int(orig_S.max()) + 1), bool)
+    has_row[orig_S] = True                               # the subsections with a slip-rate row (EEPAS_REGION, 2026-11-26,
+    exp = lambda c: np.sort([i for i in idx[ptr[kc[c]]:ptr[kc[c] + 1]] if has_row[i]])   # leaves out those outside the region)
     bad = [c for c in range(G.shape[1]) if not np.array_equal(np.sort(orig_S[GS.indices[GS.indptr[c]:GS.indptr[c + 1]]]),
-                                                               np.sort(idx[ptr[kc[c]]:ptr[kc[c] + 1]]))]
+                                                               exp(c))]
     print(f'   sections: {G.shape[1] - len(bad):,} of {G.shape[1]:,} kept ruptures have exactly the sections indices.csv lists '
-          f'(slip-rate row r = section r)')
+          f'(slip-rate row r = section r; of the {int(has_row.sum()):,} subsections with a slip-rate row)')
     if bad:
         c = bad[0]
         raise SystemExit(f'rupture {kc[c]}: slip-rate rows {sorted(orig_S[GS.indices[GS.indptr[c]:GS.indptr[c + 1]]])[:8]} '
-                         f'against sections {sorted(idx[ptr[kc[c]]:ptr[kc[c] + 1]])[:8]} in indices.csv ({len(bad)} ruptures '
+                         f'against sections {list(exp(c))[:8]} in indices.csv ({len(bad)} ruptures '
                          f'differ): the rate vector and the rupture set do not describe the same ruptures')
     rows, _, _, lo = magnitude_bins(P, bins_block, lowest, width)
     Gr = sp.csr_matrix(G)

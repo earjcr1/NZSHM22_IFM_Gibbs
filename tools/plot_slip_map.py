@@ -27,6 +27,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cru_common import (find_rupture_set, load_problem, reference_list, run_predictions, slip_pdf_modes)  # noqa: E402
+from eepas_region import surface  # noqa: E402  (each fault plane projected to the surface)
 
 NZ_OUTLINE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'nz_coastline.txt')   # LINZ, CC BY 4.0
 # OpenSHA's SlipRatePlots colour scale: dark blue, blue, light blue, white, orange, dark orange, dark red
@@ -54,33 +55,6 @@ def outline(path=NZ_OUTLINE):
     if cur:
         segs.append(np.array(cur))
     return segs
-
-
-def _dest(lon, lat, az, d_km):
-    """The point d_km from (lon, lat) along azimuth az (degrees), on a sphere."""
-    R = 6371.0072
-    la1, lo1, a = np.radians(lat), np.radians(lon), np.radians(az)
-    dr = d_km / R
-    la2 = np.arcsin(np.sin(la1) * np.cos(dr) + np.cos(la1) * np.sin(dr) * np.cos(a))
-    lo2 = lo1 + np.arctan2(np.sin(a) * np.sin(dr) * np.cos(la1), np.cos(dr) - np.sin(la1) * np.sin(la2))
-    return np.degrees(lo2), np.degrees(la2)
-
-
-def surface(feat):
-    """A subsection's fault plane projected to the surface: a polygon (lon, lat), or its trace for a vertical plane."""
-    p = feat['properties']
-    tr = np.asarray(feat['geometry']['coordinates'], float)
-    if tr.ndim == 3:
-        tr = tr[0]
-    tr = tr[:, :2]
-    dip = float(p['DipDeg'])
-    if dip >= 89.0:
-        return tr, False
-    t = 1.0 / np.tan(np.radians(dip))
-    az = float(p['DipDir'])
-    top = np.array([_dest(x, y, az, float(p['UpDepth']) * t) for x, y in tr])
-    bot = np.array([_dest(x, y, az, float(p['LowDepth']) * t) for x, y in tr])
-    return np.vstack([top, bot[::-1], top[:1]]), True
 
 
 def diverging(n=256):

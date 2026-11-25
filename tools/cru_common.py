@@ -90,6 +90,7 @@ def load_problem(path):
                 sections_by_fault=bool(z['sections_by_fault']) if 'sections_by_fault' in z.files else False,
                 slip_along=str(z['slip_along']) if 'slip_along' in z.files else 'uniform',
                 moment_constant=float(z['moment_constant']) if 'moment_constant' in z.files else MOMENT_C_NZSHM22,
+                eepas_region=bool(z['eepas_region']) if 'eepas_region' in z.files else False,   # EEPAS_REGION (2026-11-26)
                 mfd_gr=str(z['mfd_gr']) if 'mfd_gr' in z.files else None,
                 mfd_pdf_th=z['mfd_pdf_th'].astype(np.float64) if 'mfd_pdf_th' in z.files else None,
                 mfd_pdf_best=z['mfd_pdf_best'].astype(np.float64) if 'mfd_pdf_best' in z.files else None,

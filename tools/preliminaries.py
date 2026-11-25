@@ -64,8 +64,10 @@ def say(*a):
 
 
 # --------------------------------------------------------------------------- cleaning
-def clean(A, d, huge, drop_empty_rows=True, force_soft=True):
-    """1) remove the penalty rows (any |entry| > huge) from G and d, and the parameters (columns) they apply to;
+def clean(A, d, huge, drop_empty_rows=True, force_soft=True, drop_rows=(), drop_cols=()):
+    """0) remove drop_rows and drop_cols (EEPAS_REGION's: the slip-rate rows of the subsections, and the ruptures,
+    entirely outside the hybrid-EEPAS region); a row left empty by them alone goes too, as an empty row;
+    1) remove the penalty rows (any |entry| > huge) from G and d, and the parameters (columns) they apply to;
     1b) after the slip-rate rows (which end at the first zero-forcing row), a row with a target of 0 and a single entry
     left is a soft zero-forcing penalty on that parameter: if force_soft, the parameter is forced to zero as the penalty
     rows' are (removed), and the row with it;
@@ -75,12 +77,21 @@ def clean(A, d, huge, drop_empty_rows=True, force_soft=True):
     pen_r = np.flatnonzero(np.asarray((abs(A) > huge).sum(1)).ravel() > 0)
     pen_c = np.unique(A[pen_r].indices)
     raw_empty = np.flatnonzero(np.diff(A.indptr) == 0)
-    keep_r = np.setdiff1d(np.arange(N), pen_r)
-    keep_c = np.setdiff1d(np.arange(n), pen_c)
+    drop_rows, drop_cols = np.asarray(drop_rows, int), np.asarray(drop_cols, int)
+    drop_emptied = np.zeros(0, int)                      # rows whose every entry is on a dropped column
+    if len(drop_cols):
+        on_drop = np.zeros(n, bool)
+        on_drop[drop_cols] = True
+        nz = np.diff(A.indptr)
+        cnt = np.zeros(N, int)
+        cnt[nz > 0] = np.add.reduceat(on_drop[A.indices].astype(int), A.indptr[:-1][nz > 0])
+        drop_emptied = np.setdiff1d(np.flatnonzero((cnt == nz) & (nz > 0)), drop_rows)
+    keep_r = np.setdiff1d(np.arange(N), np.union1d(pen_r, drop_rows))
+    keep_c = np.setdiff1d(np.arange(n), np.union1d(pen_c, drop_cols))
     G = A[keep_r][:, keep_c].tocsr()
     step1 = G.shape
     zr = np.flatnonzero(np.diff(G.indptr) == 0)
-    emptied = np.setdiff1d(keep_r[zr], raw_empty)
+    emptied = np.setdiff1d(keep_r[zr], np.union1d(raw_empty, drop_emptied))
     cand = np.concatenate([pen_r, raw_empty, emptied])   # zero-forcing rows so far (target 0): the first ends the slip rates
     cand = cand[d[cand] == 0]
     first = int(cand.min()) if cand.size else 0
@@ -99,7 +110,7 @@ def clean(A, d, huge, drop_empty_rows=True, force_soft=True):
                 emptied=emptied, emptied_entries=np.unique(A[emptied].data) if len(emptied) else np.array([]),
                 emptied_on_removed=bool(np.isin(A[emptied].indices, pen_c).all()) if len(emptied) else True,
                 zero_rows=keep_r[zr], zero_cols=keep_c[zc], chi2_const=float(np.sum(d[keep_r[zr]] ** 2)),
-                step1b=G.shape, **soft)
+                step1b=G.shape, drop_rows=drop_rows, drop_cols=drop_cols, drop_emptied=drop_emptied, **soft)
     if drop_empty_rows:
         keep_r = np.delete(keep_r, zr)
     keep_c = np.delete(keep_c, zc)
@@ -436,6 +447,10 @@ def main():
                     help='the assumed fraction of each fault\'s slip rate the ruptures take up, scaling each slip-rate '
                          'distribution as a whole, target and sd alike (default: the inputs\' own, 0.8 in NZSHM22; the '
                          'inputs put it on their targets only); with --cfm-sliprates only')
+    ap.add_argument('--eepas-region', action='store_true',
+                    help='leave out the subsections and ruptures entirely outside the hybrid-EEPAS region (EEPAS_REGION, '
+                    'eepas_region.py): the outside subsections\' slip-rate rows and the ruptures with no subsection inside; '
+                    'a rupture partly outside stays, its magnitude and bin from its whole area; needs --from-rupture-set')
     ap.add_argument('--keep-empty-rows', action='store_true',
                     help='keep all-zero rows (same posterior; N and a constant chi^2 change)')
     args = ap.parse_args()
@@ -567,7 +582,26 @@ def main():
     if args.cfm_rate_links and args.cfm_template_rho is None:
         raise SystemExit('--cfm-rate-links needs --cfm-template-rho (the correlation)')
 
-    G, d, keep_r, keep_c, info = clean(A, d_raw, args.huge, not args.keep_empty_rows, not args.keep_soft_penalties)
+    drop_r = drop_c = ()
+    if args.eepas_region:                                # EEPAS_REGION (2026-11-26): what lies entirely outside the region
+        if not args.from_rupture_set:
+            raise SystemExit('--eepas-region needs --from-rupture-set (the subsections\' geometry and the slip-rate rows\' order)')
+        from eepas_region import outside
+        t_e = time.time()
+        o_e = outside(args.from_rupture_set)
+        if len(o_e['rup']) != A.shape[1]:
+            raise SystemExit(f'--eepas-region: the inputs have {A.shape[1]} ruptures and the rupture set {len(o_e["rup"])}')
+        drop_r, drop_c = np.flatnonzero(o_e['sec']), np.flatnonzero(o_e['rup'])   # row i is subsection i's slip rate
+        say(f'== the hybrid-EEPAS region (--eepas-region, eepas_region.py; {time.time() - t_e:.0f}s): {len(drop_r)} of '
+            f'{len(o_e["sec"])} subsections entirely outside it (their fault planes projected to the surface touch no cell '
+            f'of the grid), their slip-rate rows left out; {len(drop_c):,} of {A.shape[1]:,} ruptures entirely outside, '
+            f'left out (written as 0); ruptures partly outside kept')
+        say('   outside: ' + ', '.join(f'{a_} {b_}' for a_, b_ in o_e['parents']))
+    G, d, keep_r, keep_c, info = clean(A, d_raw, args.huge, not args.keep_empty_rows, not args.keep_soft_penalties,
+                                       drop_r, drop_c)
+    if len(info['drop_emptied']):
+        say(f'   {len(info["drop_emptied"])} rows had every entry on those ruptures (original rows '
+            f'{info["drop_emptied"].tolist()[:20]}), so they go too')
     N, n = G.shape
     pr = info['pen_r']
     say(f'== cleaning step 1: {len(pr)} penalty rows contain entries > {args.huge:g} (values {info["pen_values"]}; original rows '
@@ -873,7 +907,7 @@ def main():
                  cfm_rate_links=True if args.cfm_rate_links else None,
                  sections_by_fault=True if par_s is not None else None,
                  slip_along='tapered' if W_taper is not None else None,
-                 moment_constant=args.moment_constant)
+                 moment_constant=args.moment_constant, eepas_region=True if args.eepas_region else None)
     say(f'   saved cleaned problem -> {args.out}   ({time.time() - t0:.1f}s)')
     say('   magnitude-bin rows, checked on the saved problem: ' + check_bin_rows(load_problem(args.out), args.bins_block))
     if args.bins_block in bnames:                  # the bins' edges against the ruptures' magnitudes, when a rupture set is at hand
