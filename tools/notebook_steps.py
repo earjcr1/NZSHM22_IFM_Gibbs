@@ -138,6 +138,7 @@ def record_config(**more):
     if 'CONFIG' not in g or not more:
         g['CONFIG'] = dict(
             run_minutes=g['RUN_MINUTES'], targets=g['TARGETS'], dispersed_starts=g['DISPERSED_STARTS'], seed=g['SEED_USED'],
+            split_merge=g.get('SPLIT_MERGE', 0),
             code_dir=HERE, data_dir=g['DATA_DIR'], run_dir=g['RUN_DIR'], settings=g['P'], floor=g['FLOOR'],
             representatives=g['REPRESENTATIVES'], kept_draws=g['KEPT_DRAWS'] if g['REPRESENTATIVES'] > 0 else 0,
             slip_sections=g['SLIP_SECTIONS'], mfd_uncertainty=g['MFD_UNCERTAINTY'], down_the_middle=g['DOWN_THE_MIDDLE'],
@@ -381,6 +382,8 @@ def gibbs_args(out, seed, plan, keep=True, init=None):
                                                       # 2026-11-25, sparse; 1000 before)
     a += ['--swap-cos', 0.99, '--swap-cos-cross', 0.99,   # swaps between near-duplicates, one threshold within a bin and across
           '--hyper-every', plan.get('hyper_every', 1), '--all-positive']
+    if g.get('SPLIT_MERGE'):                           # run_nb.py SPLIT_MERGE=N only (2026-11-25): split/merge moves
+        a += ['--split-merge', g['SPLIT_MERGE'], '--rupture-set', g['RUPTURE_DIR']]
     return a + _terms(gibbs=True)
 
 

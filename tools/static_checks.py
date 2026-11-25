@@ -325,10 +325,11 @@ check(re.findall(r'^KEPT_DRAWS = (\S+)', cells[0][1], re.M) == ["'all'"] and "'-
 check('void splitmerge_run(' in src['gibbs.py'] and "ap.add_argument('--split-merge', type=int, default=0" in src['gibbs.py']
       and "ok &= selftest_splitmerge('gauss')" in src['gibbs.py'] and "ok &= selftest_splitmerge('curve')" in src['gibbs.py']
       and 'ok &= selftest_splitmerge_counts()' in src['gibbs.py'] and 'def find_triples(' in src['split_merge.py']
-      and 'SPLIT_MERGE' not in NBALL and "'--split-merge'" not in NBALL,
+      and not re.search(r'^SPLIT_MERGE = ', cells[0][1], re.M) and "if g.get('SPLIT_MERGE'):" in STEPS
+      and "fixed['SPLIT_MERGE'] = ov.get('SPLIT_MERGE', 0)" in src['run_config.py'],
       "split/merge moves (2026-11-24, the user's request): gibbs.py --split-merge N (the triples from split_merge.py), off "
-      "unless given; three self-tests in the full set; not in the notebook (no gain for the slow bins at 630k, the user's "
-      "choice: the command line only)")
+      "unless given; three self-tests in the full set; not a notebook setting (no gain for the slow bins at 630k, the user's "
+      "choice), only run_nb.py SPLIT_MERGE=N (2026-11-25, to test it on the regional slow mode)")
 check("ap.add_argument('--fractions-on', default='drawn', choices=['collapsed', 'drawn']" in src['gibbs.py']
       and 'void ss_collapse(' in src['gibbs.py'] and 'static inline double ssc_odds(' in src['gibbs.py']
       and src['gibbs.py'].count('ok &= selftest_collapse(') == 2 and 'ok &= selftest_spikeslab(collapse=True)' in src['gibbs.py']

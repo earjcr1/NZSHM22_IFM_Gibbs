@@ -55,7 +55,9 @@ DISPERSED_STARTS = True                        # every chain from its own prior 
 SLIP_BLOCK, BIN_BLOCK = 'S', 'MFD'             # the row groups for the subsection and magnitude-bin summaries (cleaning names them)
 FIXED = ('SLIP_SECTIONS', 'RUPTURE_SET', 'CFM_RATE_LINKS', 'DOWN_THE_MIDDLE',
          'SLIP_BLOCK', 'BIN_BLOCK', 'MFD_UNCERTAINTY', 'DISPERSED_STARTS')
-OVERRIDABLE = FIXED + ('RUN_DIR', 'RUN_PLAN')  # what run_nb.py may set through _OVERRIDES (RUN_DIR: its own folder; RUN_PLAN: a fixed
+OVERRIDABLE = FIXED + ('RUN_DIR', 'RUN_PLAN', 'SPLIT_MERGE')  # what run_nb.py may set through _OVERRIDES (RUN_DIR: its own folder;
+                                               # SPLIT_MERGE (2026-11-25): gibbs.py --split-merge N's proposals per chain per sweep,
+                                               # 0 (none) unless run_nb.py sets it, not a notebook setting (the user's choice); RUN_PLAN: a fixed
                                                # plan, dict(chains, sweeps, burn, thin, replicates), in place of RUN_MINUTES's, for tests)
 PLAN_KEYS = ('chains', 'sweeps', 'burn', 'thin', 'replicates')
 
@@ -82,6 +84,9 @@ def derived_settings(g):
                  SLIP_BLOCK=SLIP_BLOCK, BIN_BLOCK=BIN_BLOCK, MFD_UNCERTAINTY=MFD_UNCERTAINTY)
     fixed['DISPERSED_STARTS'] = DISPERSED_STARTS
     fixed.update({k: v for k, v in ov.items() if k in FIXED})
+    fixed['SPLIT_MERGE'] = ov.get('SPLIT_MERGE', 0)
+    if not (isinstance(fixed['SPLIT_MERGE'], int) and fixed['SPLIT_MERGE'] >= 0):
+        raise ValueError(f"SPLIT_MERGE = {fixed['SPLIT_MERGE']!r}: give the proposals per chain per sweep, 0 for none")
     if 'CFM_SLIPRATES' in ov and ov['CFM_SLIPRATES'] is not True:
         raise ValueError('CFM_SLIPRATES is always True since 2026-11-23 (the slip rates from the CFM; the inputs\' own '
                          'slip-rate Gaussians are no longer used)')
@@ -113,6 +118,7 @@ def run_name(g, d):
                f"_misfit_slip{S['MISFIT_SLIP']}_mfd{'pdf' if S['MFD_GR'] else S['MISFIT_MFD']}_paleo{S['MISFIT_PALEO']}")
             + ('_mfdmonotonic' if S['MFD_MONOTONIC'] else '')
             + ('_dsrtapered' if S['SLIP_ALONG_RUPTURE'] == 'tapered' else '')
+            + (f"_splitmerge{d['SPLIT_MERGE']}" if d.get('SPLIT_MERGE') else '')
             + (f"_mc{S['MOMENT_CONSTANT']:g}" if S.get('MOMENT_CONSTANT', 9.05) != 9.05 else '')
             + ('_mfdgrb' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_B']) + 'N' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_N5'])
                + 's' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_NSCALE'])
