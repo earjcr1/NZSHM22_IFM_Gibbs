@@ -155,6 +155,8 @@ def main():
     gwts = bool(cfg.get('datatypes_equal'))            # DATATYPES_EQUAL (2026-11-18): the data types weighted to count equally
     dsr = cfg.get('slip_along') or 'uniform'          # SLIP_ALONG_RUPTURE (2026-11-17): each rupture's slip along it
     mcon = float(cfg.get('moment_constant') or 9.05)  # MOMENT_CONSTANT (2026-11-25): c in M0 = 10^(1.5 Mw + c)
+    jcut = cfg.get('junction_cuts')                   # JUNCTION_CUTS (2026-11-26): ruptures cut at slip-rate mismatches added
+    jmin = float(cfg.get('mmin') or 6.8)              # MMIN (2026-11-26): the smallest magnitude kept
     smrg = int(cfg.get('split_merge') or 0)          # SPLIT_MERGE (a notebook setting since 2026-11-26): split/merge moves
     eepr = bool(cfg.get('csep_region'))              # CSEP_REGION (2026-11-26): what lies entirely outside the region left out
     mfdgr = cfg.get('mfd_gr') or None                  # MFD_GR (2026-11-17): each bin's target PDF from (b, N) pairs
@@ -858,6 +860,12 @@ def main():
            '0); a fault partly outside, or linked to the region by a rupture, kept whole with all its ruptures, and the '
            'whole Alpine Fault'
            if eepr else 'every subsection and rupture of the rupture set, inside the CSEP region or not'],
+          ['MMIN', f'{jmin:g}', f'the smallest magnitude kept: every rupture binned below it (or below its sections\u2019 '
+           f'minimum magnitude, at least this) left out in cleaning' + (' (NZSHM22\u2019s 6.8)' if jmin == 6.8 else '')],
+          ['JUNCTION_CUTS', f'{jcut:g}' if jcut else 'None',
+           (f'the rupture set with pieces of its ruptures added, each cut at a junction between two faults whose slip rates '
+            f'are equal with probability below {jcut:g} (from their exact densities), M \u2265 {jmin:g}, not already in the '
+            'set; the through-going ruptures kept (junction_cuts.py)') if jcut else 'the rupture set as it is'],
           ['SPLIT_MERGE', f'{smrg:g}', f'{smrg:,} split/merge proposals per chain per sweep (gibbs.py --split-merge): one '
            'rupture\u2019s rate moved to two shorter ruptures that make it up, or back; they change how fast the sampler '
            'mixes, not the posterior' if smrg else 'no split/merge moves']] + [

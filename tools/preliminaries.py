@@ -403,6 +403,10 @@ def main():
                     "the relative uncertainty (one sd) of the M7.0-7.1 bin (0.1 reproduces the NZSHM22 inputs)")
     ap.add_argument('--lowest-bin', type=float, default=6.8, help='lower magnitude edge of the lowest bin row left after '
                     'cleaning (default 6.8), for finding the M7.0-7.1 bin, as in plot_rate_magnitude.py')
+    ap.add_argument('--min-mag', type=float, default=None, metavar='MMIN',
+                    help='with --from-rupture-set: the smallest magnitude kept (MMIN, the notebook\'s; default 6.8, '
+                    'NZSHM22\'s): each section\'s minimum magnitude is at least this, and every rupture binned below its '
+                    'sections\' minimum is left out, as NZSHM22\'s rule (rupture_set_inputs.build_inputs)')
     ap.add_argument('--bin-width', type=float, default=0.1, help='magnitude width of every bin (default 0.1)')
     ap.add_argument('--dup-cos', type=float, default=0.99, metavar='C',
                     help='keep near-duplicate pairs with cosine above C (default 0.99), within a '
@@ -484,7 +488,11 @@ def main():
     if args.from_rupture_set:                          # G and d from the rupture set, as the inputs give them
         from rupture_set_inputs import build_inputs
         t_rs = time.time()
-        A, d_raw, rsi = build_inputs(args.from_rupture_set, args.lowest_bin, args.bin_width, moment_c=args.moment_constant)
+        if args.min_mag is not None and args.min_mag < args.lowest_bin - 1e-9:
+            raise SystemExit(f'--min-mag {args.min_mag:g} is below the lowest bin ({args.lowest_bin:g}): the ruptures below it '
+                             'would have no bin row')
+        A, d_raw, rsi = build_inputs(args.from_rupture_set, args.lowest_bin, args.bin_width, moment_c=args.moment_constant,
+                                     **({} if args.min_mag is None else {'min_mag': args.min_mag}))
         args.rupture_set = args.rupture_set or args.from_rupture_set
         say(f'== inputs from the rupture set {args.from_rupture_set} (rupture_set_inputs.py; cru_A and cru_D not read; '
             f'{time.time() - t_rs:.0f}s): {rsi["slip_rows"][1]} slip-rate rows (average slips over the SD; rates from '
@@ -582,6 +590,12 @@ def main():
     if args.cfm_rate_links and args.cfm_template_rho is None:
         raise SystemExit('--cfm-rate-links needs --cfm-template-rho (the correlation)')
 
+    from junction_cuts import marker as jc_marker      # JUNCTION_CUTS (2026-11-26): a rupture set with cut ruptures added
+    jc_rec = jc_marker(args.from_rupture_set) if args.from_rupture_set else None
+    if jc_rec:
+        say(f'== junction cuts (junction_cuts.py): {jc_rec["added"]:,} ruptures added after the original '
+            f'{jc_rec["base_ruptures"]:,} (alpha {jc_rec["alpha"]:g}, M >= {jc_rec["mmin"]:g}; {len(jc_rec["flagged"])} of '
+            f'{jc_rec["junctions"]} junctions flagged); the sections\' minimum magnitudes from the original ruptures')
     drop_r = drop_c = ()
     if args.csep_region:                                # CSEP_REGION (2026-11-26): what lies entirely outside the region
         if not args.from_rupture_set:
@@ -885,6 +899,17 @@ def main():
         raise SystemExit(f'--mfd-uncertainty {mfd_spec}: there are no magnitude-bin rows to set it for')
     elif mfd_spec.lower() != 'as-given':
         say(f'   no magnitude-bin rows, so --mfd-uncertainty {mfd_spec!r} has nothing to do')
+    bins_lowest = None                                   # the lowest bin left after cleaning (MMIN above 6.8 empties the lower ones)
+    if args.from_rupture_set and args.bins_block in bnames and rsi.get('bin_lo'):
+        b_orig = np.asarray(keep_r)[block == bnames.index(args.bins_block)]
+        k_ = b_orig - rsi['bin_rows'][0]
+        if len(k_) and k_.min() >= 0 and k_.max() < len(rsi['bin_lo']):
+            bins_lowest = float(min(rsi['bin_lo'][int(j)] for j in k_))
+            if abs(bins_lowest - args.lowest_bin) > 1e-6:
+                say(f'   the lowest bin left: {bins_lowest:.2f}-{bins_lowest + args.bin_width:.2f} (the ones below it hold no '
+                    'ruptures after cleaning)')
+            elif args.min_mag is None:
+                bins_lowest = None                       # as before MMIN: nothing to record
     save_problem(args.out, G, d, sig, args.lo, args.hi, keep_r, keep_c, block, bnames, branges, raw_shape=A.shape,
                  row_scale=row_scale, section=section, slip_sections=str(spec), chi2_expect=np.array(chi2_exp),
                  mfd_uncertainty=mfd_spec, mfd_scale=mfd_c,
@@ -910,7 +935,9 @@ def main():
                  cfm_rate_links=True if args.cfm_rate_links else None,
                  sections_by_fault=True if par_s is not None else None,
                  slip_along='tapered' if W_taper is not None else None,
-                 moment_constant=args.moment_constant, csep_region=True if args.csep_region else None)
+                 moment_constant=args.moment_constant, csep_region=True if args.csep_region else None,
+                 junction_alpha=jc_rec['alpha'] if jc_rec else None, junction_base=jc_rec['base_ruptures'] if jc_rec else None,
+                 mmin=args.min_mag, bins_lowest=bins_lowest)
     say(f'   saved cleaned problem -> {args.out}   ({time.time() - t0:.1f}s)')
     say('   magnitude-bin rows, checked on the saved problem: ' + check_bin_rows(load_problem(args.out), args.bins_block))
     if args.bins_block in bnames:                  # the bins' edges against the ruptures' magnitudes, when a rupture set is at hand

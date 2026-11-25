@@ -65,9 +65,13 @@ def main():
     rows = np.asarray(z0['paleo_rows'])
     d = np.asarray(P['d'], float)[rows]
     rsc = np.asarray(P['row_scale'], float)[rows]
-    from paleo_misfit import paleo_data, load_sites
-    data = paleo_data(rd, verbose=False)['paleoRateConstraints']
-    sites = load_sites(rd, verbose=False)
+    from paleo_misfit import paleo_data, load_sites, problem_sites
+    data_all = paleo_data(rd, verbose=False)['paleoRateConstraints']
+    sites_all = load_sites(rd, verbose=False)
+    sites, rows_p, _ = problem_sites(P, rd)              # the sites the problem keeps (MMIN can drop some)
+    data = [data_all[[s_['name'] for s_ in sites_all].index(s_['name'])] for s_ in sites]
+    if not np.array_equal(np.asarray(rows_p), rows):
+        raise SystemExit('the cleaned problem\'s paleo rows are not the run\'s (paleo_rows): another problem?')
     best = np.asarray(z0['paleo_best'], float) if 'paleo_best' in z0.files else np.array([s_['best'] for s_ in sites])
     if len(sites) != len(rows) or not np.allclose([s_['best'] for s_ in sites], best, rtol=1e-6):
         raise SystemExit('the rupture set\'s paleo sites are not the run\'s paleo rows (another rupture set?)')

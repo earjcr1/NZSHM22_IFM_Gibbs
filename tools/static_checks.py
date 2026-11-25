@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = ['notebook_steps.py', 'styron_factor.py', 'plot_along_strike.py', 'gibbs.py', 'cru_common.py', 'preliminaries.py', 'block_fit.py', 'summarize_runs.py', 'compare_runs.py', 'compare_priors.py', 'select_draws.py', 'plot_rate_magnitude.py', 'plot_slip_rates.py', 'plot_paleo_rates.py', 'plot_slip_sections.py', 'check_convergence.py', 'make_tables.py', 'make_solution.py', 'plate_rate.py', 'paleo_misfit.py', 'cfm_sliprates.py', 'best_fit_as_fitted.py', 'timeframe_sliprates.py', 'mfd_gr.py', 'run_config.py', 'run_plan.py', 'plot_targets.py', 'dispersed_starts.py', 'covariance.py', 'rupture_set_inputs.py', 'fault_polygons.py', 'trace_slip_rows.py', 'split_merge.py', 'compare_reps.py', 'sparsify_kept.py', 'checkup.py', 'sbc.py', 'plot_slip_map.py', 'csep_region.py', 'plot_paleo_map.py']
+SCRIPTS = ['notebook_steps.py', 'styron_factor.py', 'plot_along_strike.py', 'gibbs.py', 'cru_common.py', 'preliminaries.py', 'block_fit.py', 'summarize_runs.py', 'compare_runs.py', 'compare_priors.py', 'select_draws.py', 'plot_rate_magnitude.py', 'plot_slip_rates.py', 'plot_paleo_rates.py', 'plot_slip_sections.py', 'check_convergence.py', 'make_tables.py', 'make_solution.py', 'plate_rate.py', 'paleo_misfit.py', 'cfm_sliprates.py', 'best_fit_as_fitted.py', 'timeframe_sliprates.py', 'mfd_gr.py', 'run_config.py', 'run_plan.py', 'plot_targets.py', 'dispersed_starts.py', 'covariance.py', 'rupture_set_inputs.py', 'fault_polygons.py', 'trace_slip_rows.py', 'split_merge.py', 'compare_reps.py', 'sparsify_kept.py', 'checkup.py', 'sbc.py', 'plot_slip_map.py', 'csep_region.py', 'plot_paleo_map.py', 'junction_cuts.py']
 TOOLS = ['run_nb.py', 'run_quick_checks.sh', 'static_checks.py', 'compare_mfd.py', 'psis.py']
 DOCS = ['docs/CLAUDE.md', 'docs/REPORT.md', 'docs/TESTING.md', 'docs/sampler-design.md']
 DROOT = ROOT if os.path.isdir(os.path.join(ROOT, 'docs')) else os.path.dirname(os.path.abspath(ROOT))   # where docs/ is
@@ -532,6 +532,20 @@ check(re.findall(r'^CSEP_REGION = (\S+)', cells[0][1], re.M) == ['True'] and "'-
       "outside or linked to the region, and the Alpine Fault, kept whole (csep_region.py); recorded in the problem; run name _csep when on; in the summary's settings "
       "table (not the figures'); documented in REPORT.md and CLAUDE.md; run_quick_checks.sh pins it off")
 
+check(not re.search(r'^JUNCTION_CUTS = ', cells[0][1], re.M) and "'JUNCTION_CUTS')" in src['run_config.py'] and re.findall(r'^MMIN = (\S+)', cells[0][1], re.M) == ['6.8']
+      and "'--min-mag'" in STEPS and 'args.min_mag' in src['preliminaries.py'] and '_mmin' in src['run_config.py'] and "'MMIN'" in open(f'{ROOT}/tools/make_summary_pdf.py').read()
+      and '\ndef junction_cuts(' in STEPS and 'junction_cuts()' in STEPS and '_cuts' in src['run_config.py']
+      and '\ndef cut(' in src['junction_cuts.py'] and '\ndef base_count(' in src['junction_cuts.py']
+      and 'n_base=None' in src['rupture_set_inputs.py'] and "P.get('junction_base')" in src['cru_common.py']
+      and "'JUNCTION_CUTS'" in open(f'{ROOT}/tools/make_summary_pdf.py').read()
+      and 'JUNCTION_CUTS' in open(f'{DROOT}/docs/REPORT.md').read() and 'JUNCTION_CUTS' in open(f'{DROOT}/docs/CLAUDE.md').read(),
+      "JUNCTION_CUTS out of the notebook (set aside 2026-11-26; run_nb.py JUNCTION_CUTS=0.05 for tests, its code kept) and notebook MMIN = 6.8 (2026-11-26, the user's requests; MMIN, the smallest magnitude kept, "
+      "preliminaries.py --min-mag, run name _mmin<M> off 6.8, every rupture binned below it left out in cleaning): before cleaning, "
+      "junction_cuts.py adds to the rupture set (in RUN_DIR/junction_cuts, RUPTURE_DIR from then on) every piece of a "
+      "rupture cut at a junction where p_equal of the two faults' exact slip-rate densities < alpha, M >= MMIN, not "
+      "already in it; through-going ruptures kept; the sections' minimum magnitudes and the reference solutions over the "
+      "original ruptures (junction_cuts.json); run name _cuts<alpha>; summary row; run_quick_checks pins it None")
+
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
 MODEL_SETTINGS = [
                   'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
@@ -570,7 +584,7 @@ for s_ in MODEL_SETTINGS:
 check(not _gaps, f'the {len(MODEL_SETTINGS)} model settings are each defined, recorded, in FIGURE_SETTINGS, in RUN_NAME, in the '
       'summary PDF and documented (the configuration cell\'s comment, REPORT.md, CLAUDE.md)' + (': ' + '; '.join(_gaps) if _gaps else ''))
 _pin = re.search(r'PIN=\((.*?)\)\s+#', open(f'{ROOT}/tools/run_quick_checks.sh').read(), re.S).group(1)
-_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'SLIP_SUM',
+_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'MMIN', 'SLIP_SUM',
                             'DOWN_THE_MIDDLE', 'FLOOR', 'RUN_PLAN', 'TARGETS')
              if f'{s_}=' not in _pin]
 check(not _unpinned, 'run_quick_checks.sh pins every setting its reference values depend on'

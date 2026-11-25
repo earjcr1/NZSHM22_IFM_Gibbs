@@ -50,13 +50,8 @@ def paleo_rows(P, rupture_set, mode):
     rd = find_rupture_set(rupture_set, search=False)
     if rd is None:
         raise SystemExit(f'--rupture-set {rupture_set}: no OpenSHA rupture set there')
-    sites = load_sites(rd)
-    nraw = int(P['raw_shape'][0])
-    where = {int(o): i for i, o in enumerate(np.asarray(P['keep_rows']))}
-    orig = np.arange(nraw - len(sites), nraw)
-    if not all(int(o) in where for o in orig):
-        raise SystemExit(f'--paleo-misfit: the last {len(sites)} rows of the inputs are not all in the cleaned problem')
-    rows = np.array([where[int(o)] for o in orig])
+    from paleo_misfit import problem_sites
+    sites, rows, _ = problem_sites(P, rd)              # a site whose row cleaning removed (MMIN) left out with it
     if not np.allclose(np.asarray(P['d'])[rows], [s['best'] / s['sd'] for s in sites], rtol=1e-9, atol=0):
         raise SystemExit("--paleo-misfit: the paleo rows' targets are not bestEstimate / sd of paleo_constraint_data.json")
     from paleo_misfit import curve_mode

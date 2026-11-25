@@ -196,6 +196,8 @@ def main():
         if ':' in spec and '/' not in spec.rsplit(':', 1)[1]:
             path, label = spec.rsplit(':', 1)
         m_r = load_rates(os.path.abspath(os.path.expanduser(path)))
+        if P.get('junction_base') is not None and len(m_r) == int(P['junction_base']) < n:   # JUNCTION_CUTS: on the
+            m_r = np.concatenate([m_r, np.zeros(n - len(m_r))])                              # original ruptures only
         if len(m_r) != n:
             raise SystemExit(f'--reference {path}: {len(m_r)} ruptures, the rupture set has {n}')
         lab = label or f'reference {k + 1} (…{os.path.basename(os.path.dirname(os.path.dirname(os.path.abspath(path))))[-6:]})'

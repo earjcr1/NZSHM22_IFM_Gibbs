@@ -5540,9 +5540,11 @@ def group_weights(P, mode, slip_block='S', bins_block='MFD'):
     grp = {}
     for b_ in block_measurements(P):
         g_ = 'slip' if b_['name'] == slip_block else 'mfd' if b_['name'] == bins_block else 'paleo'
-        if g_ == 'paleo' and 'paleo' in grp:
-            raise SystemExit('--group-weights: more than one row block besides the slip rates and the MFD bins')
-        grp[g_] = (b_['index'], float(b_['expect']))
+        if g_ in grp:                                    # every other block is paleo rates: a site whose row cleaning
+            i0, n0 = grp[g_]                             # removed (MMIN, 2026-11-26) splits them into several blocks
+            grp[g_] = (i0 + [b_['index']], n0 + float(b_['expect']))
+        else:
+            grp[g_] = ([b_['index']], float(b_['expect']))
     if len(grp) < 2:
         raise SystemExit('--group-weights: needs at least two data groups')
     tot = sum(n_ for _, n_ in grp.values())
@@ -5550,7 +5552,7 @@ def group_weights(P, mode, slip_block='S', bins_block='MFD'):
     row = np.ones(P['G'].shape[0])
     blk = np.asarray(P['block'])
     for g_, (i_, _) in grp.items():
-        row[blk == i_] = w[g_]
+        row[np.isin(blk, i_)] = w[g_]
     return dict(w=w, n={g_: n_ for g_, (_, n_) in grp.items()}, row=row)
 
 
@@ -6176,13 +6178,11 @@ def main():
         rd_p = find_rupture_set(a.rupture_set, search=False) if a.rupture_set else None
         if rd_p is None:
             raise SystemExit('--paleo-misfit needs --rupture-set (the OpenSHA rupture set: its paleo_constraint_data.json)')
-        sites = load_sites(rd_p)
-        nraw = int(P['raw_shape'][0])
-        where = {int(o): ii for ii, o in enumerate(np.asarray(P['keep_rows']))}
-        orig = np.arange(nraw - len(sites), nraw)      # the inputs' last rows, in the file's order
-        if not all(int(o) in where for o in orig):
-            raise SystemExit(f'--paleo-misfit: the last {len(sites)} rows of the inputs are not all in the cleaned problem')
-        pm_rows = np.array([where[int(o)] for o in orig])
+        from paleo_misfit import problem_sites
+        sites, pm_rows, gone_p = problem_sites(P, rd_p, verbose=True)   # the inputs' last rows, in the file's order; a site
+        if gone_p:                                      # whose row cleaning removed (MMIN) left out with it
+            print(f'--paleo-misfit: {len(gone_p)} paleo sites left out, every rupture they see removed in cleaning: '
+                  + ', '.join(gone_p))
         sd_p = np.array([s_['sd'] for s_ in sites])
         tgt = np.array([s_['best'] / s_['sd'] for s_ in sites])
         if not np.allclose(np.asarray(P['d'])[pm_rows], tgt, rtol=1e-9, atol=0):

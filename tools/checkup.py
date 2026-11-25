@@ -264,8 +264,8 @@ def main():
         name[brows] = [f'M{m:.1f}' for m in mlo]
         if 'paleo_rows' in z.files and rd is not None:
             try:
-                from paleo_misfit import load_sites
-                sites = load_sites(rd, verbose=False)
+                from paleo_misfit import problem_sites
+                sites = problem_sites(P, rd)[0]             # the sites the problem keeps
                 if len(sites) == len(pr) and np.allclose([s_['best'] for s_ in sites], z['paleo_best'], rtol=1e-6):
                     name[pr] = [s_['name'] for s_ in sites]
             except Exception:

@@ -84,14 +84,17 @@ def paleo_visibility(model, mag, frac):
             + T[i0 + 1, j0 + 1] * fx * fy)
 
 
-def _min_mags(par, rup, sec, mag, min_mag):
+def _min_mags(par, rup, sec, mag, min_mag, n_base=None):
     """Each section's minimum magnitude (NZSHM22_FaultSystemRupSetCalc.computeMinSeismoMagForSections): the larger of
-    min_mag and the smallest magnitude among the ruptures confined to its parent fault."""
+    min_mag and the smallest magnitude among the ruptures confined to its parent fault; n_base: only the first n_base
+    ruptures count (a junction-cut rupture set's originals, junction_cuts.base_count: its added pieces change nothing)."""
     n = len(mag)
     pmin_, pmax_ = np.full(n, np.iinfo(np.int64).max), np.full(n, np.iinfo(np.int64).min)
     np.minimum.at(pmin_, rup, par[sec]); np.maximum.at(pmax_, rup, par[sec])
     small = {}
     for r_ in np.flatnonzero(pmin_ == pmax_):            # ruptures within one parent fault
+        if n_base is not None and r_ >= n_base:
+            continue
         small[pmin_[r_]] = min(small.get(pmin_[r_], np.inf), mag[r_])
     return np.array([max(min_mag, small.get(p_, -np.inf)) for p_ in par])
 
@@ -101,7 +104,8 @@ def section_min_mags(rdir, min_mag=MIN_MAG):
     mag = np.loadtxt(os.path.join(rdir, 'properties.csv'), delimiter=',', skiprows=1, usecols=1)
     rup, sec, _, _ = read_sections(rdir)
     feats = json.load(open(os.path.join(rdir, 'fault_sections.geojson')))['features']
-    return _min_mags(np.array([f['properties']['ParentID'] for f in feats]), rup, sec, mag, min_mag)
+    from junction_cuts import base_count
+    return _min_mags(np.array([f['properties']['ParentID'] for f in feats]), rup, sec, mag, min_mag, base_count(rdir))
 
 
 def slip_rate_factor(rdir):
@@ -167,7 +171,8 @@ def build_inputs(rdir, lowest=6.8, width=0.1, min_mag=MIN_MAG, moment_c=None):
     d = [rate / sig_s]
     # the penalty row: ruptures below their sections' minimum magnitude
     feats = json.load(open(os.path.join(rdir, 'fault_sections.geojson')))['features']
-    secmin = _min_mags(np.array([f['properties']['ParentID'] for f in feats]), rup, sec, mag, min_mag)
+    from junction_cuts import base_count
+    secmin = _min_mags(np.array([f['properties']['ParentID'] for f in feats]), rup, sec, mag, min_mag, base_count(rdir))
     rupmin = np.full(n, -np.inf)
     np.maximum.at(rupmin, rup, secmin[sec])
     binned = lambda m_: np.floor((m_ - lowest) / width + 1e-9)   # the 0.1 bins, from 6.8
@@ -183,9 +188,11 @@ def build_inputs(rdir, lowest=6.8, width=0.1, min_mag=MIN_MAG, moment_c=None):
     rel = 0.1 * (np.where(R > 0, R, np.nan) / R[k7]) ** -0.25
     kb = np.floor((mag - lowest) / width + 1e-9).astype(int)
     r0 = S + 1
+    bin_lo = []                                          # each bin row's lower magnitude edge
     for k in range(nb):
         if not R[k] > 0:
             continue
+        bin_lo.append(round(float(lo[k]), 6))
         m = np.flatnonzero(kb == k)
         sj = rel[k] * R[k]
         rows.append(np.full(len(m), r0)); cols.append(m); vals.append(np.full(len(m), 1.0 / sj)); d.append([R[k] / sj])
@@ -215,6 +222,6 @@ def build_inputs(rdir, lowest=6.8, width=0.1, min_mag=MIN_MAG, moment_c=None):
     A = sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))), shape=(r0, n))
     A.sum_duplicates()
     info = dict(slip_rows=(0, S), penalty_row=r_pen, n_penalised=len(pen), bin_rows=(S + 1, S + 1 + n_bins),
-                paleo_rows=(r_paleo0, r0), lowest=lowest, width=width, slip_source=slip_src, mfd_source=mfd_src,
+                paleo_rows=(r_paleo0, r0), lowest=lowest, width=width, bin_lo=bin_lo, slip_source=slip_src, mfd_source=mfd_src,
                 paleo_source=paleo_src)
     return A, np.concatenate([np.asarray(x, float) for x in d]), info

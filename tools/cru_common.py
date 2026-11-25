@@ -91,6 +91,10 @@ def load_problem(path):
                 slip_along=str(z['slip_along']) if 'slip_along' in z.files else 'uniform',
                 moment_constant=float(z['moment_constant']) if 'moment_constant' in z.files else MOMENT_C_NZSHM22,
                 csep_region=bool(z['csep_region']) if 'csep_region' in z.files else False,   # CSEP_REGION (2026-11-26)
+                junction_alpha=float(z['junction_alpha']) if 'junction_alpha' in z.files else None,   # JUNCTION_CUTS (2026-11-26):
+                junction_base=int(z['junction_base']) if 'junction_base' in z.files else None,        # alpha, the original count
+                mmin=float(z['mmin']) if 'mmin' in z.files else 6.8,     # MMIN (2026-11-26): the smallest magnitude kept
+                bins_lowest=float(z['bins_lowest']) if 'bins_lowest' in z.files else None,   # the lowest bin left (its lower edge)
                 mfd_gr=str(z['mfd_gr']) if 'mfd_gr' in z.files else None,
                 mfd_pdf_th=z['mfd_pdf_th'].astype(np.float64) if 'mfd_pdf_th' in z.files else None,
                 mfd_pdf_best=z['mfd_pdf_best'].astype(np.float64) if 'mfd_pdf_best' in z.files else None,
@@ -687,6 +691,8 @@ def magnitude_bins(P, block='MFD', lowest=6.8, width=0.1):
     being `lowest` (6.80-6.90 for the NZSHM22 inputs, whose lower bins hold only the penalised ruptures); a bin that
     cleaning removed leaves a gap."""
     R, rows = bin_targets(P, block)                  # raises unless the rows are plain sums over a partition of ruptures
+    if P.get('bins_lowest') is not None:             # the lowest bin left after cleaning, as cleaning recorded it (since
+        lowest = float(P['bins_lowest'])             # 2026-11-26, MMIN: above 6.8 the lower bins drop out), not `lowest`
     orig = np.asarray(P['keep_rows'])[rows]
     o = np.argsort(orig, kind='stable')
     rows, R, orig = rows[o], R[o], orig[o]
@@ -1171,6 +1177,8 @@ def reference_rates(spec, P):
     full = os.path.abspath(os.path.expanduser(path))
     m_all = load_rates(full)
     n_raw = P['raw_shape'][1] if P.get('raw_shape') is not None else int(np.max(P['keep_cols'])) + 1
+    if P.get('junction_base') is not None and len(m_all) == int(P['junction_base']) < n_raw:   # JUNCTION_CUTS: a solution on
+        m_all = np.concatenate([m_all, np.zeros(n_raw - len(m_all))])   # the original ruptures, none on the added pieces
     if len(m_all) != n_raw:
         raise SystemExit(f'--reference {path}: {len(m_all)} ruptures; the cleaned problem has {n_raw} (another rupture set?)')
     if label is None:

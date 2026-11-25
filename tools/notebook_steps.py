@@ -72,6 +72,13 @@ def setup(g):
     mc = g.get('MOMENT_CONSTANT', 9.05)
     _check(num(mc) and 8.5 <= mc <= 9.5, 'MOMENT_CONSTANT', mc,
            "give the constant c in M0 = 10^(1.5 Mw + c) N m: 9.05 (NZSHM22's, the rupture set's own slips) or e.g. 9.1")
+    jc = g.get('JUNCTION_CUTS')
+    _check(jc is None or (num(jc) and 0 < jc < 1), 'JUNCTION_CUTS', jc,
+           'give alpha between 0 and 1 (0.05: a junction is cut where its two faults\' slip rates are equal with p < 0.05), '
+           'or None for the rupture set as it is')
+    jm = g.get('MMIN', 6.8)
+    _check(num(jm) and 6.8 - 1e-9 <= jm <= 9 and abs(round((jm - 6.8) / 0.1) * 0.1 + 6.8 - jm) < 1e-9, 'MMIN', jm,
+           'give the smallest magnitude kept, 6.8 (the lowest bin) or above, on the bins\' 0.1 steps')
     _check(isinstance(g.get('CSEP_REGION', False), bool), 'CSEP_REGION', g.get('CSEP_REGION'),
            'use True (the subsections and ruptures entirely outside the CSEP region left out) or False')
     _check(isinstance(g['DATATYPES_EQUAL'], bool), 'DATATYPES_EQUAL', g['DATATYPES_EQUAL'],
@@ -148,7 +155,8 @@ def record_config(**more):
             mfd_gr=g['MFD_GR'] and g['MFD_GR_SPEC'], misfit_paleo=g['MISFIT_PALEO'], mfd_monotonic=g['MFD_MONOTONIC'],
             mfd_gr_tau=g['MFD_GR_TAU'] if g['MFD_GR'] else None, slip_along=g['SLIP_ALONG_RUPTURE'],
             moment_constant=g.get('MOMENT_CONSTANT', 9.05),
-            csep_region=g.get('CSEP_REGION', False),   # CSEP_REGION (2026-11-26); off for notebooks from before it
+            csep_region=g.get('CSEP_REGION', False),
+            junction_cuts=g.get('JUNCTION_CUTS'), mmin=g.get('MMIN', 6.8),   # CSEP_REGION (2026-11-26); off for notebooks from before it
             datatypes_equal=g['DATATYPES_EQUAL'],
             plate_rate=g['PLATE_RATE'] and g['SLIP_RATE_FACTOR'] or None, paleo_misfit=g['PALEO_MISFIT'],
             mfd_misfit=g['MFD_MISFIT'], slip_misfit=g['SLIP_MISFIT'], cfm_sliprates=g['CFM_SLIPRATES'], cfm_file=g['CFM_CSV'],
@@ -258,7 +266,8 @@ def reference_solutions():
     if os.path.isdir(D):
         sols += [os.path.join(D, d) for d in sorted(os.listdir(D))]
     seen, found = set(), []
-    n_rup = _n_rows(os.path.join(g['RUPTURE_DIR'], 'properties.csv')) if g['RUPTURE_DIR'] else None
+    from junction_cuts import base_count               # JUNCTION_CUTS: solutions on the original ruptures (padded with zeros)
+    n_rup = (base_count(g['RUPTURE_DIR']) or _n_rows(os.path.join(g['RUPTURE_DIR'], 'properties.csv'))) if g['RUPTURE_DIR'] else None
     for s_ in sols:
         f_ = os.path.join(s_, 'solution', 'rates.csv')
         k_ = os.path.realpath(s_)
@@ -300,7 +309,31 @@ def _cleaned_settings():
     p = load_problem('cru_clean.npz')
     return (p['slip_sections'], p['mfd_uncertainty'], p['cfm_sliprates'] is not None, p['slip_rate_factor'],
             p['slip_sd_multiplier'], tuple((p['cfm_sliprates'] or [])[5:7]), p['slip_along'], p['moment_constant'],
-            p['csep_region'])
+            p['csep_region'], p['junction_alpha'], p['mmin'])
+
+
+def junction_cuts():
+    """JUNCTION_CUTS (2026-11-26, the user's request): with alpha set, the rupture set with cut ruptures added
+    (junction_cuts.py) in RUN_DIR/junction_cuts (made once; remade if the source, alpha or MMIN differ),
+    and RUPTURE_DIR pointed at it for every step after; the original rupture set kept as RUPTURE_DIR_SOURCE."""
+    g = _G['g']
+    alpha, mmin = g.get('JUNCTION_CUTS'), float(g.get('MMIN', 6.8))
+    src = g.get('RUPTURE_DIR_SOURCE') or g['RUPTURE_DIR']
+    g['RUPTURE_DIR_SOURCE'] = src
+    if alpha is None or not src:
+        g['RUPTURE_DIR'] = src
+        return
+    from junction_cuts import marker
+    out = os.path.join(g['RUN_DIR'], 'junction_cuts')
+    m = marker(out)
+    if not (m and os.path.realpath(m['source']) == os.path.realpath(src) and m['alpha'] == float(alpha) and m['mmin'] == mmin):
+        sh('junction_cuts.py', src, '--out', out, '--alpha', alpha, '--mmin', mmin, '--cfm-sliprates', g['CFM_CSV'],
+           *(['--cfm-timeframe', os.path.join(os.path.dirname(HERE), 'data', 'cfm_timeframe_sliprates.csv')]
+             if g['CFM_TIMEFRAME'] else []))
+    else:
+        print(f'junction cuts: {out} (made before: {m["added"]:,} ruptures added at alpha {m["alpha"]:g})')
+    g['RUPTURE_DIR'] = out
+    record_config(rupture_dir=out, rupture_dir_source=src)
 
 
 def cleaning_args():
@@ -309,6 +342,7 @@ def cleaning_args():
     g = _G['g']
     _G['before'] = _cleaned_settings() if os.path.exists('cru_clean.npz') else None
     D = g['DATA_DIR']
+    junction_cuts()                                    # JUNCTION_CUTS: the rupture set with cut ruptures added, from here on
     if not g['RUPTURE_DIR']:                           # every row from the rupture set, always (2026-11-23, the user's
         raise FileNotFoundError('the inputs are built from the OpenSHA rupture set, and none was found '   # request; with
                                 f"(RUPTURE_SET {g['RUPTURE_SET']!r}, DATA_DIR {D})")   # MFD_GR since 2026-11-21): cru_A and
@@ -332,6 +366,8 @@ def cleaning_args():
         a += ['--slip-along', 'tapered', '--rupture-set', g['RUPTURE_DIR']]
     if g.get('MOMENT_CONSTANT', 9.05) != 9.05:         # MOMENT_CONSTANT (2026-11-25): the average slips rebuilt with it
         a += ['--moment-constant', str(g['MOMENT_CONSTANT'])]
+    if g.get('MMIN', 6.8) != 6.8:                      # MMIN (2026-11-26): the smallest magnitude kept, 6.8 or above
+        a += ['--min-mag', str(g['MMIN'])]
     if g.get('CSEP_REGION', False):                   # CSEP_REGION (2026-11-26): what lies entirely outside the region left out
         a += ['--csep-region']
     a += ['--slip-rate-factor', str(g['SLIP_RATE_FACTOR']), '--rupture-set', g['RUPTURE_DIR']]   # on the CFM's split normals

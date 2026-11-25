@@ -115,6 +115,21 @@ def load_sites(rupture_dir, verbose=True):
     return out
 
 
+def problem_sites(P, rupture_dir, verbose=False):
+    """The paleo sites a cleaned problem keeps, with their rows: (sites, rows, the cleaned indices; dropped, the names of
+    the sites whose rows cleaning removed). The sites are the inputs' last rows, in the file's order (load_sites); a
+    site's row goes when cleaning leaves out every rupture it sees (MMIN above 6.8 can: 2026-11-26), and the site with it.
+    The kept rows' targets are checked by the callers (bestEstimate / sd)."""
+    sites = load_sites(rupture_dir, verbose)
+    nraw = int(P['raw_shape'][0])
+    where = {int(o): i for i, o in enumerate(np.asarray(P['keep_rows']))}
+    orig = np.arange(nraw - len(sites), nraw)
+    keep = [i for i, o in enumerate(orig) if int(o) in where]
+    rows = np.array([where[int(orig[i])] for i in keep], dtype=int)
+    gone = sorted(set(range(len(sites))) - set(keep))
+    return [sites[i] for i in keep], rows, [sites[i]['name'] for i in gone]
+
+
 def quantile_u(th, z):
     """u at standard-normal scores z: xi + eta sinh((asinh z + eps) / delta), th = (xi, ln eta, eps, ln delta)."""
     return th[0] + np.exp(th[1]) * np.sinh((np.arcsinh(z) + th[2]) / np.exp(th[3]))
