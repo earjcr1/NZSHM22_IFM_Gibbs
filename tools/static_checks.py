@@ -506,6 +506,15 @@ check(re.findall(r"^RUPTURE_SET = ('[^']*')", src['run_config.py'], re.M) == ["'
       f"the last cell ({cc}) writes the posterior mean as an OpenSHA solution (make_solution.py) for the rupture set found "
       "then (RUPTURE_SET = 'auto'), recorded; a best fit, when cleaning makes one (tests), goes into RUN_DIR/nnls/")
 
+check(re.findall(r'^MOMENT_CONSTANT = (\S+)', cells[0][1], re.M) == ['9.05'] and "'--moment-constant'" in STEPS
+      and "moment_constant=g.get('MOMENT_CONSTANT', 9.05)" in STEPS and '_mc' in src['run_config.py']
+      and '\ndef rupture_slips(' in src['cru_common.py'] and "P.get('moment_constant')" in src['plate_rate.py']
+      and "moment_c=args.moment_constant" in src['preliminaries.py'] and "'MOMENT_CONSTANT'" in open(f'{ROOT}/tools/make_summary_pdf.py').read(),
+      "notebook MOMENT_CONSTANT = 9.05 (2026-11-25, the user's knob): c in M0 = 10^(1.5 Mw + c) for the average slips, "
+      "NZSHM22's (the rupture set's own average_slips.csv); another value rebuilds them from properties.csv (cru_common."
+      "rupture_slips, checked to give the file at 9.05), recorded in the problem and read by every slip reader; run name "
+      "_mc<c>; in the summary's settings table (not the figures', which keep their size)")
+
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
 MODEL_SETTINGS = [
                   'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',

@@ -107,7 +107,7 @@ def slip_figure(P, rd, cfg, outdir, slip_block='S', old_k=2.0, grey='cfm'):
     rows = np.flatnonzero(P['block'] == list(P['block_names']).index(slip_block))
     orig = np.asarray(P['keep_rows'])[rows]
     scale = P['row_scale'][rows]
-    coef = check_problem(P, rupture_matrix(rd, len(_sections(rd)), P.get('slip_along', 'uniform')), slip_block)
+    coef = check_problem(P, rupture_matrix(rd, len(_sections(rd)), P.get('slip_along', 'uniform'), P.get('moment_constant')), slip_block)
     u = scale / coef * 1e3                               # each row's sd (sigma_ref) in mm/yr
     t = P['d'][rows] / (scale / u)                       # each row's target (the mode), mm/yr
     s_lo = u / np.sqrt(P['split_lo2'][rows]) if P.get('split_lo2') is not None else u

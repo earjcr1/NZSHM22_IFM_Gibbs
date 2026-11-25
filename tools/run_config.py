@@ -113,6 +113,7 @@ def run_name(g, d):
                f"_misfit_slip{S['MISFIT_SLIP']}_mfd{'pdf' if S['MFD_GR'] else S['MISFIT_MFD']}_paleo{S['MISFIT_PALEO']}")
             + ('_mfdmonotonic' if S['MFD_MONOTONIC'] else '')
             + ('_dsrtapered' if S['SLIP_ALONG_RUPTURE'] == 'tapered' else '')
+            + (f"_mc{S['MOMENT_CONSTANT']:g}" if S.get('MOMENT_CONSTANT', 9.05) != 9.05 else '')
             + ('_mfdgrb' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_B']) + 'N' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_N5'])
                + 's' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_NSCALE'])
                + ('m' + '-'.join(f'{x_:g}' for x_ in (MAGUNCERT if S['RECONSIDER_MAGUNCERT'] is True else S['RECONSIDER_MAGUNCERT']))

@@ -89,6 +89,7 @@ def load_problem(path):
                 cfm_rate_links=bool(z['cfm_rate_links']) if 'cfm_rate_links' in z.files else False,
                 sections_by_fault=bool(z['sections_by_fault']) if 'sections_by_fault' in z.files else False,
                 slip_along=str(z['slip_along']) if 'slip_along' in z.files else 'uniform',
+                moment_constant=float(z['moment_constant']) if 'moment_constant' in z.files else MOMENT_C_NZSHM22,
                 mfd_gr=str(z['mfd_gr']) if 'mfd_gr' in z.files else None,
                 mfd_pdf_th=z['mfd_pdf_th'].astype(np.float64) if 'mfd_pdf_th' in z.files else None,
                 mfd_pdf_best=z['mfd_pdf_best'].astype(np.float64) if 'mfd_pdf_best' in z.files else None,
@@ -1379,6 +1380,38 @@ def run_predictions(folder, rows, n_rows, scale, combine=None):
             Y.append(yc if combine is None else yc @ combine)
         used.append(os.path.basename(f)[:-4])
     return (np.concatenate(Y), used) if Y else (None, [])
+
+
+MOMENT_C_NZSHM22 = 9.05      # NZSHM22's constant in M0 = 10^(1.5 Mw + c) N m, with which its rupture sets' average
+SHEAR_MODULUS = 3.0e10       # slips were made (D = M0 / (mu A), mu in Pa); 9.1 is the more usual constant now
+
+
+def rupture_slips(rdir, moment_c=None):
+    """Each rupture's average slip (m), as the rupture set's average_slips.csv gives it, or (moment_c, the constant c in
+    M0 = 10^(1.5 Mw + c) N m; MOMENT_CONSTANT, the user's knob since 2026-11-25) as the rupture set's scaling makes it
+    with that constant: D = 10^(1.5 M + c) / (mu A), M and A each rupture's magnitude and area (properties.csv; NZSHM22
+    made M = log10(A / km^2) + 4.2 from the area, the sum of its subsections' trace length x down-dip width, and its
+    slips with c = 9.05 and mu = 3e10 Pa). With another constant the formula is first checked to give the file's slips
+    at 9.05 (to 1e-9; exactly so at 19k and 630k), so a rupture set made otherwise is refused, not misread. None or 9.05:
+    the file itself. Every slip in the workflow scales by 10^(c - 9.05) (9.1: 1.122)."""
+    D = np.loadtxt(os.path.join(rdir, 'average_slips.csv'), delimiter=',', skiprows=1)
+    if not np.array_equal(D[:, 0], np.arange(len(D))):
+        raise ValueError(f'{rdir}/average_slips.csv: rupture indices are not 0, 1, 2, ... in order')
+    D = D[:, 1]
+    if moment_c is None or float(moment_c) == MOMENT_C_NZSHM22:
+        return D
+    head = open(os.path.join(rdir, 'properties.csv')).readline().strip().split(',')
+    Pp = np.loadtxt(os.path.join(rdir, 'properties.csv'), delimiter=',', skiprows=1,
+                    usecols=(head.index('Magnitude'), head.index('Area (m^2)')))
+    M, A = Pp[:, 0], Pp[:, 1]
+    if len(M) != len(D):
+        raise ValueError(f'{rdir}: properties.csv and average_slips.csv disagree on the number of ruptures')
+    d0 = 10.0 ** (1.5 * M + MOMENT_C_NZSHM22) / (SHEAR_MODULUS * A)
+    err = float(np.max(np.abs(d0 / D - 1.0)))
+    if err > 1e-9:
+        raise ValueError(f'{rdir}: average_slips.csv is not 10^(1.5 M + {MOMENT_C_NZSHM22}) / ({SHEAR_MODULUS:g} A) '
+                         f'(largest relative difference {err:.1e}): another scaling; MOMENT_CONSTANT cannot be applied')
+    return 10.0 ** (1.5 * M + float(moment_c)) / (SHEAR_MODULUS * A)
 
 
 def fmt_rate(v):

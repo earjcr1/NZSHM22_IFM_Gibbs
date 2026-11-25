@@ -69,6 +69,9 @@ def setup(g):
         parse_knobs(g['MFD_GR_SPEC'])
     _check(g['SLIP_ALONG_RUPTURE'] in ('uniform', 'tapered'), 'SLIP_ALONG_RUPTURE', g['SLIP_ALONG_RUPTURE'],
            "use 'uniform' (the inputs') or 'tapered' (UCERF3's sqrt-sine taper)")
+    mc = g.get('MOMENT_CONSTANT', 9.05)
+    _check(num(mc) and 8.5 <= mc <= 9.5, 'MOMENT_CONSTANT', mc,
+           "give the constant c in M0 = 10^(1.5 Mw + c) N m: 9.05 (NZSHM22's, the rupture set's own slips) or e.g. 9.1")
     _check(isinstance(g['DATATYPES_EQUAL'], bool), 'DATATYPES_EQUAL', g['DATATYPES_EQUAL'],
            'use True (the slip rates, MFD bins and paleo rates counting equally) or False')
     tau = g['MFD_GR_TAU']
@@ -141,6 +144,7 @@ def record_config(**more):
             misfit=g['MISFIT'], misfit_slip=g['MISFIT_SLIP'], misfit_mfd=g['MISFIT_MFD'],
             mfd_gr=g['MFD_GR'] and g['MFD_GR_SPEC'], misfit_paleo=g['MISFIT_PALEO'], mfd_monotonic=g['MFD_MONOTONIC'],
             mfd_gr_tau=g['MFD_GR_TAU'] if g['MFD_GR'] else None, slip_along=g['SLIP_ALONG_RUPTURE'],
+            moment_constant=g.get('MOMENT_CONSTANT', 9.05),
             datatypes_equal=g['DATATYPES_EQUAL'],
             plate_rate=g['PLATE_RATE'] and g['SLIP_RATE_FACTOR'] or None, paleo_misfit=g['PALEO_MISFIT'],
             mfd_misfit=g['MFD_MISFIT'], slip_misfit=g['SLIP_MISFIT'], cfm_sliprates=g['CFM_SLIPRATES'], cfm_file=g['CFM_CSV'],
@@ -291,7 +295,7 @@ def _cleaned_settings():
     from cru_common import load_problem
     p = load_problem('cru_clean.npz')
     return (p['slip_sections'], p['mfd_uncertainty'], p['cfm_sliprates'] is not None, p['slip_rate_factor'],
-            p['slip_sd_multiplier'], tuple((p['cfm_sliprates'] or [])[5:7]), p['slip_along'])
+            p['slip_sd_multiplier'], tuple((p['cfm_sliprates'] or [])[5:7]), p['slip_along'], p['moment_constant'])
 
 
 def cleaning_args():
@@ -321,6 +325,8 @@ def cleaning_args():
         a += ['--mfd-gr', g['MFD_GR_SPEC'], '--rupture-set', g['RUPTURE_DIR']]
     if g['SLIP_ALONG_RUPTURE'] == 'tapered':
         a += ['--slip-along', 'tapered', '--rupture-set', g['RUPTURE_DIR']]
+    if g.get('MOMENT_CONSTANT', 9.05) != 9.05:         # MOMENT_CONSTANT (2026-11-25): the average slips rebuilt with it
+        a += ['--moment-constant', str(g['MOMENT_CONSTANT'])]
     a += ['--slip-rate-factor', str(g['SLIP_RATE_FACTOR']), '--rupture-set', g['RUPTURE_DIR']]   # on the CFM's split normals
     return a
 

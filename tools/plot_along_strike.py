@@ -158,7 +158,7 @@ def main():
     pv, sites = paleo_weights(rd, ptr, idx, rup, mag, L)
     vis = sp.csr_matrix((pv[keep], (R_, C_)), shape=shape)
     from plate_rate import rupture_matrix
-    S = sp.csr_matrix(rupture_matrix(rd, nsub, P.get('slip_along', 'uniform') or 'uniform'))[sel] * 1e3   # mm per unit rate
+    S = sp.csr_matrix(rupture_matrix(rd, nsub, P.get('slip_along', 'uniform') or 'uniform', P.get('moment_constant')))[sel] * 1e3   # mm per unit rate
     edges = np.round(np.arange(np.floor(mag.min() * 10) / 10, mag.max() + 0.1001, 0.1), 2)
     bm = np.clip(np.searchsorted(edges, mag[C_], side='right') - 1, 0, len(edges) - 2)
     MB = [sp.csr_matrix(((bm == b).astype(float), (R_, C_)), shape=shape) for b in range(len(edges) - 1)]

@@ -149,10 +149,12 @@ def supra_target(rdir):
             f'NZSHM22\'s partitioning at N5 {parts["n5_run"]:g}, b {parts["b_run"]:g} (mfd_gr.py; no inversion_target_mfds.json)')
 
 
-def build_inputs(rdir, lowest=6.8, width=0.1, min_mag=MIN_MAG):
-    """G (CSR) and d as cru_A and cru_D give them, from the rupture set at rdir; info: the row ranges and counts."""
+def build_inputs(rdir, lowest=6.8, width=0.1, min_mag=MIN_MAG, moment_c=None):
+    """G (CSR) and d as cru_A and cru_D give them, from the rupture set at rdir; info: the row ranges and counts.
+    moment_c: the constant in M0 = 10^(1.5 Mw + c) for the average slips (cru_common.rupture_slips; None: the file's)."""
+    from cru_common import rupture_slips
     mag = np.loadtxt(os.path.join(rdir, 'properties.csv'), delimiter=',', skiprows=1, usecols=1)
-    slip = np.loadtxt(os.path.join(rdir, 'average_slips.csv'), delimiter=',', skiprows=1, usecols=1)
+    slip = rupture_slips(rdir, moment_c)
     n = len(mag)
     rup, sec, pos, cnt = read_sections(rdir)
     if len(cnt) != n or len(slip) != n:

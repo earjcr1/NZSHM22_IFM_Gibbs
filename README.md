@@ -47,6 +47,7 @@ The inputs (*G*, 2,409 rows by 630,125 ruptures, 29.3 million nonzeros, and *d*)
 | MFD_MONOTONIC | True | no magnitude bin’s total above its lower neighbour’s where the targets do not rise (a hard constraint, gibbs.py --mfd-monotonic) |
 | DATATYPES_EQUAL | True | each data group’s log likelihood weighted so that the slip rates (with the summed slip rates), the MFD bins and the paleo rates count equally, each a third of their effective measurements in all (gibbs.py --group-weights); χ² as fitted and each group’s misfit are reported unweighted |
 | SLIP_ALONG_RUPTURE | 'uniform' | each rupture’s slip spread along its subsections: the same average slip on each, as the inputs have it |
+| MOMENT_CONSTANT | 9.05 | c in M₀ = 10^(1.5 Mw + c) N m, each rupture’s average slip M₀ / (μA) (μ 3×10¹⁰ Pa, M = log₁₀ A + 4.2, A in km²): NZSHM22’s, the rupture set’s own slips |
 | CROSS_SECTIONS | 'between' | the strips of cross-sections perpendicular to the plate motion that SLIP_SUM uses, 8.5 km wide between the Alpine and Cook Strait edges (PLATE_RATE’s cap applies to every strip, over all of New Zealand) |
 | SLIP_SUM | True | the slip along the plate motion (each fault’s slip vector projected on it) summed along each cross-section perpendicular to it, against the targets’ sums (a soft term) |
 | SLIP_SUM_L0 | 100 | the summed slip rates’ weight: each 100 km of the plate boundary counts as one measurement |

@@ -345,7 +345,7 @@ def load_subsections(rupture_dir):
                 sd=np.array([float(p['SlipRateStdDev']) for p in pr]))
 
 
-def inputs_slip(A, d, rupture_dir):
+def inputs_slip(A, d, rupture_dir, moment_c=None):
     """The inputs' slip-rate rows (raw rows 0 .. subsections - 1) checked against the rupture set: dict(sub, the
     subsections; ns, their number; Ar, A as CSR; sig_old, each row's sigma in m/yr, from its coefficients against
     average_slips.csv (NaN for a row with no ruptures); f, the inputs' slip-rate factor, target x sigma / SlipRate,
@@ -353,7 +353,7 @@ def inputs_slip(A, d, rupture_dir):
     from plate_rate import rupture_matrix
     sub = load_subsections(rupture_dir)
     ns = len(sub['parent'])
-    S = rupture_matrix(rupture_dir, ns)                                  # subsections x ruptures, average slip (m)
+    S = rupture_matrix(rupture_dir, ns, moment_c=moment_c)             # subsections x ruptures, average slip (m)
     if S.shape[1] != A.shape[1]:
         raise ValueError(f'the inputs have {A.shape[1]} ruptures and the rupture set {S.shape[1]}')
     Ar = sp.csr_matrix(A)
@@ -413,7 +413,7 @@ def load_timeframe(path, shape='fit', nsig=NSIG_DEFAULT):
 
 
 def rebuild(A, d, rupture_dir, cfm_csv, nsig=NSIG_DEFAULT, srf=None, pref_as='mode', rounding=False,
-            timeframe=None, timeframe_shape='fit'):
+            timeframe=None, timeframe_shape='fit', moment_c=None):
     """The inputs' slip-rate rows (raw rows 0 .. subsections - 1) rebuilt from the CFM, each split normal scaled as a whole
     by srf (default: the inputs' own factor, 0.8). timeframe (--cfm-timeframe): timeframe_sliprates.py's table, whose
     mode, 2.5% and 97.5% points of each fault's timeframe-corrected slip rate take the places of SR_pref, SR_min and SR_max
@@ -424,7 +424,7 @@ def rebuild(A, d, rupture_dir, cfm_csv, nsig=NSIG_DEFAULT, srf=None, pref_as='mo
         raise ValueError('--cfm-sigmas must be positive')
     if srf is not None and not srf > 0:
         raise ValueError('--slip-rate-factor must be positive')
-    I = inputs_slip(A, d, rupture_dir)
+    I = inputs_slip(A, d, rupture_dir, moment_c)
     sub, ns, Ar, sig_old = I['sub'], I['ns'], I['Ar'], I['sig_old']
     cfm = load_cfm(cfm_csv)
     miss = sorted({p for p in sub['parent'] if p not in cfm})

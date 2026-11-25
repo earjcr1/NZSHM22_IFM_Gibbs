@@ -246,17 +246,19 @@ def slip_taper(rupture_dir, ptr=None, idx=None):
     return w
 
 
-def rupture_matrix(rupture_dir, n_sections, along='uniform'):
+def rupture_matrix(rupture_dir, n_sections, along='uniform', moment_c=None):
     """Subsections x ruptures: each rupture's slip (m) on each of its subsections (indices.csv): its average slip
-    (average_slips.csv), the same on all of them ('uniform', NZSHM22's Dsr Uniform), or tapered along the rupture
-    ('tapered', UCERF3's sqrt-sine; slip_taper), as the cleaned problem's slip_along says."""
+    (average_slips.csv, or with moment_c, the cleaned problem's moment_constant, the rupture set's scaling with that
+    constant: cru_common.rupture_slips), the same on all of them ('uniform', NZSHM22's Dsr Uniform), or tapered along
+    the rupture ('tapered', UCERF3's sqrt-sine; slip_taper), as the cleaned problem's slip_along says."""
     from make_solution import read_rupture_set
+    from cru_common import rupture_slips
     _, ptr, idx = read_rupture_set(rupture_dir)
-    D = np.loadtxt(os.path.join(rupture_dir, 'average_slips.csv'), delimiter=',', skiprows=1)
-    if not np.array_equal(D[:, 0], np.arange(len(ptr) - 1)):
-        raise ValueError(f'{rupture_dir}/average_slips.csv: rupture indices are not 0, 1, 2, ... in order')
+    D = rupture_slips(rupture_dir, moment_c)
+    if len(D) != len(ptr) - 1:
+        raise ValueError(f'{rupture_dir}: average_slips.csv and indices.csv disagree on the number of ruptures')
     col = np.repeat(np.arange(len(ptr) - 1), np.diff(ptr))
-    v = D[col, 1]
+    v = D[col]
     if along == 'tapered':
         v = v * slip_taper(rupture_dir, ptr, idx)
     elif along != 'uniform':
@@ -307,7 +309,7 @@ def cross_sections(rupture_dir, P, region='all', slip_block='S', pole=POLE, ends
     feats = _sections(rupture_dir)
     n = len(feats)
     if S is None:
-        S = rupture_matrix(rupture_dir, n, P.get('slip_along', 'uniform'))
+        S = rupture_matrix(rupture_dir, n, P.get('slip_along', 'uniform'), P.get('moment_constant'))
     if P['raw_shape'][1] != S.shape[1]:
         raise ValueError(f'the inputs have {P["raw_shape"][1]} ruptures and the rupture set {S.shape[1]}')
     rows, sec = _slip_rows(P, slip_block)

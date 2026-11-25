@@ -31,7 +31,8 @@ sources = {r['Name'].strip(): r['kind'].strip() for r in csv.DictReader(open(D +
 feats = json.load(open(rdir + '/fault_sections.geojson'))['features']
 parent = [f['properties']['ParentName'].strip() for f in feats]
 used = set(parent)
-slip = np.loadtxt(rdir + '/average_slips.csv', delimiter=',', skiprows=1)[:, 1]
+from cru_common import load_problem, rupture_slips
+slip = rupture_slips(rdir, load_problem(prob).get('moment_constant'))   # the problem's MOMENT_CONSTANT (2026-11-25)
 F = a.slip_rate_factor
 trip = lambda p: tuple(cfm[fixes.get(p, p)][k].strip() for k in ('SR_pref', 'SR_min', 'SR_max'))
 qc = lambda p: cfm[p]['QualCode'].strip()

@@ -17,7 +17,8 @@ import scipy.sparse as sp
 
 def find_triples(rupture_dir, keep_cols, seed=20261124, chunk=100_000):
     """The triples (A, B, C) among the kept ruptures, as columns of the cleaned problem (keep_cols: each column's rupture),
-    with alpha = D_A / D_B and beta = D_A / D_C from average_slips.csv. Returns TA, TB, TC (int64), alpha, beta."""
+    with alpha = D_A / D_B and beta = D_A / D_C from average_slips.csv (ratios: MOMENT_CONSTANT scales every slip alike
+    and leaves them unchanged). Returns TA, TB, TC (int64), alpha, beta."""
     from make_solution import read_rupture_set
     _, ptr, idx = read_rupture_set(rupture_dir)
     D = np.loadtxt(os.path.join(rupture_dir, 'average_slips.csv'), delimiter=',', skiprows=1)

@@ -407,6 +407,10 @@ def main():
                          'SR_max per parent fault), each a split normal in mm/yr with its mode at the inputs\' factor (0.8) '
                          'x SR_pref (cfm_sliprates.py); needs --rupture-set')
     ap.add_argument('--rupture-set', default=None, help='the OpenSHA rupture set (for --cfm-sliprates)')
+    ap.add_argument('--moment-constant', type=float, default=None, metavar='C',
+                    help='the constant c in M0 = 10^(1.5 Mw + c) N m for the ruptures\' average slips, D = M0 / (mu A) from each '
+                         'rupture\'s magnitude and area (MOMENT_CONSTANT, 2026-11-25; default: the rupture set\'s '
+                         'average_slips.csv, made with NZSHM22\'s 9.05; 9.1 raises every slip by 12.2%%); needs --from-rupture-set')
     ap.add_argument('--slip-along', default='uniform', choices=['uniform', 'tapered'],
                     help='each rupture\'s slip along its subsections in the slip-rate rows: uniform (default; NZSHM22\'s Dsr '
                          'Uniform, as the inputs have it), or tapered (UCERF3\'s sqrt-sine taper by area along the rupture, '
@@ -456,10 +460,16 @@ def main():
         if not args.nzshm22_n5 > 0:
             raise SystemExit('--nzshm22-n5 must be positive')
         mfd_gr.NZSHM22_RUN['n5'] = float(args.nzshm22_n5)
+    if args.moment_constant is not None and not args.from_rupture_set:
+        raise SystemExit('--moment-constant needs --from-rupture-set (the average slips are rebuilt from the rupture set)')
+    if args.moment_constant is not None:
+        from cru_common import MOMENT_C_NZSHM22
+        say(f'== average slips: M0 = 10^(1.5 Mw + {args.moment_constant:g}) N m (--moment-constant; the rupture set\'s '
+            f'average_slips.csv has {MOMENT_C_NZSHM22:g}), so every slip x {10 ** (args.moment_constant - MOMENT_C_NZSHM22):.4f}')
     if args.from_rupture_set:                          # G and d from the rupture set, as the inputs give them
         from rupture_set_inputs import build_inputs
         t_rs = time.time()
-        A, d_raw, rsi = build_inputs(args.from_rupture_set, args.lowest_bin, args.bin_width)
+        A, d_raw, rsi = build_inputs(args.from_rupture_set, args.lowest_bin, args.bin_width, moment_c=args.moment_constant)
         args.rupture_set = args.rupture_set or args.from_rupture_set
         say(f'== inputs from the rupture set {args.from_rupture_set} (rupture_set_inputs.py; cru_A and cru_D not read; '
             f'{time.time() - t_rs:.0f}s): {rsi["slip_rows"][1]} slip-rate rows (average slips over the SD; rates from '
@@ -500,7 +510,8 @@ def main():
                 A, d_raw, L2_raw, H2_raw, tab_c, lines_c = rebuild(A, d_raw, rd_c, args.cfm_sliprates, args.cfm_sigmas,
                                                                    args.slip_rate_factor, args.cfm_pref, args.cfm_rounding,
                                                                    timeframe=args.cfm_timeframe,
-                                                                   timeframe_shape=args.cfm_timeframe_shape)
+                                                                   timeframe_shape=args.cfm_timeframe_shape,
+                                                                   moment_c=args.moment_constant)
                 if args.cfm_timeframe:                   # each slip row's exact corrected density (gibbs --slip-misfit exact)
                     from cfm_sliprates import slip_pdfs
                     PDF, line_p = slip_pdfs(tab_c, args.cfm_timeframe, args.cfm_sliprates, A.shape[0])
@@ -861,7 +872,8 @@ def main():
                  template_scale=t_keep, cfm_template_rho=args.cfm_template_rho,
                  cfm_rate_links=True if args.cfm_rate_links else None,
                  sections_by_fault=True if par_s is not None else None,
-                 slip_along='tapered' if W_taper is not None else None)
+                 slip_along='tapered' if W_taper is not None else None,
+                 moment_constant=args.moment_constant)
     say(f'   saved cleaned problem -> {args.out}   ({time.time() - t0:.1f}s)')
     say('   magnitude-bin rows, checked on the saved problem: ' + check_bin_rows(load_problem(args.out), args.bins_block))
     if args.bins_block in bnames:                  # the bins' edges against the ruptures' magnitudes, when a rupture set is at hand
