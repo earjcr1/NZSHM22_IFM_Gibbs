@@ -24,6 +24,12 @@ Prints, and writes to REPORT (default: convergence_report.txt next to the first 
   for older runs from cleaning);
 - the verdict against --targets (tools/run_plan.py; docs/TESTING.md, "Convergence"), with the targets missed;
 - with --plan (the notebook's run_plan.json), the effective draws the plan predicted against those achieved;
+- regional mixing (since 2026-11-25, the user's request, after the 480-minute run passed while the M7.8-8.1 rate through
+  the Wairau and northern Alpine sections still differed between its chains by a factor of 2.6): from the kept draws,
+  each fault section's participation rate (the summed rate of the ruptures crossing it) in each magnitude range (M < 7.5,
+  7.5-8, >= 8), for the sections carrying at least REGIONAL_MIN_SHARE of a range's rate; their worst split R-hat
+  against max(1.01, its noise baseline) and their fewest effective draws against a fifth of the total rate's target join
+  the verdict (as each bin's fraction on does), with the worst sections named;
 - the slow-mixing minority: ruptures whose R-hat exceeds 1.01, or the noise baseline if higher, with their share of the
   total rate; reported apart from the verdict;
 - the replicates' agreement, rupture by rupture: standardized differences of mean log rate against the first run.
@@ -41,6 +47,8 @@ from cru_common import load_problem, split_rhat, ess, ess_many, load_stream, str
 from run_plan import TARGETS, PRESET_TARGETS, METRICS
 
 SS_KEYS = ('on', 'rhat_on', 'worst_rhat_pi', 'ess_pi_min')
+REGIONAL_RANGES = ((-np.inf, 7.5, 'M < 7.5'), (7.5, 8.0, 'M7.5-8'), (8.0, np.inf, 'M >= 8'))
+REGIONAL_MIN_SHARE = 1e-3       # a section enters the regional check with at least this share of a range's rate
 _RHAT_NOISE = {}
 
 
@@ -117,6 +125,55 @@ def convergence(name, floor, stats):
     return row
 
 
+def regional(run, problem, slip_block='S', bins_block='MFD'):
+    """Regional mixing from the run's kept draws (cru_common.load_kept): each fault section's participation in each
+    magnitude range, its split R-hat and effective draws over the chains (the draws in recorded order, the same number
+    per chain). None without kept draws. Returns dict(n, kept, rhat, ess, worst: [(name, range, R-hat, effective draws,
+    share of the range's rate)] for the five worst R-hats, baseline)."""
+    import scipy.sparse as sp
+    from cru_common import ess_many, find_rupture_set, load_kept, magnitude_bins, run_config
+    X, idx = load_kept(run)
+    if X is None:
+        return None
+    P = load_problem(problem)
+    G = P['G'].tocsr()
+    blk, names = np.asarray(P['block']), list(P['block_names'])
+    srow = np.flatnonzero(blk == names.index(slip_block))
+    brows, _, _, mlo = magnitude_bins(P, bins_block)
+    inc_b = (G[brows] > 0).tocsc()
+    mag_lo = np.asarray(mlo)[np.asarray(inc_b.argmax(0)).ravel()]     # each rupture's bin's lower edge
+    sec = np.asarray(P['section'])[srow]
+    nsec = int(sec.max()) + 1
+    A = sp.csr_matrix((np.ones(len(srow)), (sec, np.arange(len(srow)))), shape=(nsec, len(srow)))
+    cross = ((A @ (G[srow] > 0).astype(np.float64)) > 0).astype(np.float64).tocoo()   # sections x ruptures
+    grp = np.zeros(G.shape[1], int)
+    for g_, (lo, hi, _) in enumerate(REGIONAL_RANGES):
+        grp[(mag_lo >= lo - 1e-9) & (mag_lo < hi - 1e-9)] = g_
+    nr = len(REGIONAL_RANGES)
+    F = sp.csr_matrix((np.ones(cross.nnz), (cross.row * nr + grp[cross.col], cross.col)), shape=(nsec * nr, G.shape[1]))
+    V = np.vstack([(F @ X[c0:c0 + 2000].T.astype(np.float64)).toarray().T for c0 in range(0, X.shape[0], 2000)])
+    tot = np.array([np.asarray(X[:, grp == g_].sum(1)).ravel().mean() for g_ in range(nr)])
+    m = V.mean(0)
+    keep = np.flatnonzero(m >= REGIONAL_MIN_SHARE * tot[np.arange(V.shape[1]) % nr])
+    ch = np.unique(idx[:, 0])
+    per = min(int(np.sum(idx[:, 0] == c)) for c in ch)
+    arr = np.stack([V[np.flatnonzero(idx[:, 0] == c)[np.argsort(idx[idx[:, 0] == c, 1])][:per]][:, keep] for c in ch])
+    rh = split_rhat(arr)
+    es = ess_many(arr)
+    nm = {}
+    cfg = run_config(None, problem) or {}
+    rd = find_rupture_set(cfg.get('rupture_dir') or '') if cfg.get('rupture_dir') else None
+    if rd is not None:
+        feats = json.load(open(os.path.join(rd, 'fault_sections.geojson')))['features']
+        for r_, s_ in zip(np.asarray(P['keep_rows'])[srow], sec):
+            nm.setdefault(int(s_), feats[int(r_)]['properties']['ParentName'])
+    o = np.argsort(-np.nan_to_num(rh, nan=0.0))[:5]
+    worst = [(nm.get(int(keep[i] // nr), f'section {int(keep[i] // nr)}'), REGIONAL_RANGES[keep[i] % nr][2], float(rh[i]),
+              float(es[i]), float(m[keep[i]] / tot[keep[i] % nr])) for i in o]
+    return dict(n=len(keep), kept=int(arr.shape[0] * arr.shape[1]), rhat=float(np.nanmax(rh)), ess=float(np.nanmin(es)),
+                worst=worst, baseline=rhat_noise(arr.shape[0], arr.shape[1], len(keep)))
+
+
 def agreement(a, b, stats):
     A, B = stats[a], stats[b]
     err2 = lambda S_: np.where(S_['var'] > 1e-12, S_['var'] / S_['ess'], 0.0)   # squared Monte Carlo error; 0 if constant
@@ -171,6 +228,21 @@ def main():
                   f'uncertainties are right ({(c_[0] - F_[0]) / F_[1]:+.1f} sd)')
     targets = a.targets or PRESET_TARGETS[a.preset]
     need_rate, need_sum, rhat_sum = TARGETS[targets]   # effective draws: 95% of ruptures, the total rate; R-hat of chi2 and the total
+    REG = {}
+    for r in rows:                                     # regional mixing, from the kept draws
+        g_ = regional(r['run'], a.problem)
+        if g_ is None:
+            continue
+        REG[r['run']] = g_
+        r['rhat_regional'], r['ess_regional_min'] = g_['rhat'], g_['ess']
+    if REG:
+        print()
+        print('regional mixing (each fault section\'s participation in M < 7.5, 7.5-8 and >= 8, from the kept draws; the '
+              f'sections with at least {REGIONAL_MIN_SHARE:g} of a range\'s rate):')
+        for run_, g_ in REG.items():
+            print(f'{run_}: {g_["n"]} section-ranges over {g_["kept"]:,} kept draws: worst R-hat {g_["rhat"]:.4f} (noise baseline '
+                  f'{g_["baseline"]:.4f}), fewest effective draws {g_["ess"]:,.0f}; the worst: '
+                  + '; '.join(f'{n_} {r_} R-hat {h_:.3f}, {e_:,.0f} effective draws, {100 * s_:.2g}% of the range' for n_, r_, h_, e_, s_ in g_['worst']))
     print(f'\nthe verdict against TARGETS {targets!r}' + (f' (preset {a.preset!r})' if a.preset else '') + ':')
     for r in rows:
         why, modes = [], False
@@ -192,6 +264,15 @@ def main():
                 why.append(f"R-hat of the ruptures on or of a bin's fraction on {max(r['rhat_on'], r['worst_rhat_pi']):.4f} (below 1.01 needed)")
             if r['ess_pi_min'] < need_sum / 5:
                 why.append(f"each bin's fraction on needs {need_sum / 5:,.0f} effective draws (fewest {r['ess_pi_min']:,.0f})")
+        if r['run'] in REG:
+            g_ = REG[r['run']]
+            if g_['rhat'] >= max(1.01, g_['baseline']):
+                why.append(f"R-hat of a section's participation in a magnitude range {g_['rhat']:.4f} ({g_['worst'][0][0]}, "
+                           f"{g_['worst'][0][1]}; below {max(1.01, g_['baseline']):.4f} needed)")
+                modes = True
+            if g_['ess'] < need_sum / 5:
+                why.append(f"each section's participation in a magnitude range needs {need_sum / 5:,.0f} effective draws "
+                           f"(fewest {g_['ess']:,.0f})")
         print(f"{r['run']}: " + ('PASS' if not why else 'CHECK: ' + '; '.join(why) + ': run longer (more sweeps)'
                                  + ('; if this persists with dispersed starts (the notebook\'s DISPERSED_STARTS; gibbs.py --init FILE.npy), the chains may sit in separate modes' if modes else '')))
     if a.plan and os.path.exists(a.plan):                # the plan's prediction against what the runs achieved
