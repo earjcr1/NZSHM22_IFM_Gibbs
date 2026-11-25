@@ -592,11 +592,14 @@ def main():
         if len(o_e['rup']) != A.shape[1]:
             raise SystemExit(f'--csep-region: the inputs have {A.shape[1]} ruptures and the rupture set {len(o_e["rup"])}')
         drop_r, drop_c = np.flatnonzero(o_e['sec']), np.flatnonzero(o_e['rup'])   # row i is subsection i's slip rate
-        say(f'== the CSEP region (--csep-region, csep_region.py; {time.time() - t_e:.0f}s): {len(drop_r)} of '
-            f'{len(o_e["sec"])} subsections entirely outside it (their traces touch no cell of the grid), their slip-rate rows left out; {len(drop_c):,} of {A.shape[1]:,} ruptures entirely outside, '
-            f'left out (written as 0); ruptures partly outside kept, and the whole of '
-            f'{", ".join(KEEP)} ({o_e["kept_whole"]} subsections)')
-        say('   outside: ' + ', '.join(f'{a_} {b_}' for a_, b_ in o_e['parents']))
+        say(f'== the CSEP region (--csep-region, csep_region.py; {time.time() - t_e:.0f}s): {len(o_e["parents"])} faults '
+            f'left out, {len(drop_r)} of {len(o_e["sec"])} subsections and {len(drop_c):,} of {A.shape[1]:,} ruptures (written '
+            f'as 0): faults entirely outside it (every subsection\'s trace touching no cell of the grid) whose ruptures '
+            f'reach no fault inside it; faults partly outside, or linked to the region by a rupture, kept whole, and the '
+            f'whole of {", ".join(KEEP)} ({o_e["kept_whole"]} subsections)')
+        say('   left out: ' + (', '.join(f'{a_} {b_}' for a_, b_ in o_e['parents']) or 'none'))
+        say(f'   kept though entirely outside, for their ruptures into the region: {len(o_e["linked"])} faults; partly '
+            f'outside: {len(o_e["partly"])}')
     G, d, keep_r, keep_c, info = clean(A, d_raw, args.huge, not args.keep_empty_rows, not args.keep_soft_penalties,
                                        drop_r, drop_c)
     if len(info['drop_emptied']):

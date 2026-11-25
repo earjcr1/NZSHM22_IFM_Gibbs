@@ -68,38 +68,63 @@ def region(grid_csv=None):
 
 
 def outside(rupture_dir, grid_csv=None):
-    """dict(sec, each subsection entirely outside the region (fault_sections.geojson's order); rup, each rupture entirely
-    outside (indices.csv's order); parents, the outside subsections' parent faults with their counts, most first;
-    kept_whole, the subsections of KEEP's faults, counted inside wherever they lie)."""
+    """The faults (parent sections) to leave out, and their ruptures (the user's rule, 2026-11-26): a fault goes only if
+    every one of its subsections' traces lies outside the region (KEEP's faults never), and no rupture links it, directly
+    or through other faults, to a fault with any subsection inside: its whole cluster of rupture-linked faults lies
+    outside. Every rupture on such a fault goes with it (each lies wholly on the cluster). A fault partly inside, or
+    linked by ruptures to one, stays whole with all its ruptures, so its "MFD potential" is the same all along it, and
+    no fault kept loses a rupture. (At 630k this equals the per-fault rule "none of its ruptures reaches a fault in the
+    region".) Returns dict(sec, each subsection of a fault left out (fault_sections.geojson's order); rup, each rupture
+    on one (indices.csv's order); parents, those faults with their subsection counts, most first; kept_whole, the
+    subsections of KEEP's faults; linked, the faults entirely outside but kept for their links, with their numbers of
+    rupture partners in the region; partly, the faults partly outside, with their subsections outside)."""
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
     from shapely.geometry import LineString, Point
     from shapely.prepared import prep
     from make_solution import read_rupture_set
     feats = json.load(open(os.path.join(rupture_dir, 'fault_sections.geojson')))['features']
     reg = prep(region(grid_csv))
-    sec = np.zeros(len(feats), bool)
-    kept_whole = 0
+    out_tr = np.zeros(len(feats), bool)                  # each subsection's trace touching no cell
     for i, f in enumerate(feats):
-        nm = str(f['properties'].get('ParentName', ''))
-        if any(nm == k or nm.startswith(k + ':') for k in KEEP):
-            kept_whole += 1
-            continue                                     # inside by the user's choice
         tr = np.asarray(f['geometry']['coordinates'], float)
         tr = (tr[0] if tr.ndim == 3 else tr)[:, :2]
-        sec[i] = not reg.intersects(LineString(tr) if len(tr) > 1 else Point(tr[0]))
+        out_tr[i] = not reg.intersects(LineString(tr) if len(tr) > 1 else Point(tr[0]))
+    par = np.array([str(f['properties'].get('ParentName', i)) for i, f in enumerate(feats)])
+    up, pi = np.unique(par, return_inverse=True)
+    keep = np.array([any(u == k or u.startswith(k + ':') for k in KEEP) for u in up])
+    whole_out = np.array([out_tr[pi == k].all() for k in range(len(up))]) & ~keep
     _, ptr, idx = read_rupture_set(rupture_dir)
     ptr, idx = np.asarray(ptr), np.asarray(idx)
-    n_in = np.add.reduceat((~sec[idx]).astype(int), ptr[:-1]) if len(idx) else np.zeros(0, int)
-    n_in[np.diff(ptr) == 0] = 0
-    rup = (n_in == 0) & (np.diff(ptr) > 0)
-    names = {}
-    for i in np.flatnonzero(sec):
-        nm = feats[i]['properties'].get('ParentName', str(i))
-        names[nm] = names.get(nm, 0) + 1
-    return dict(sec=sec, rup=rup, parents=sorted(names.items(), key=lambda t: (-t[1], t[0])), kept_whole=kept_whole)
-
+    col = np.repeat(np.arange(len(ptr) - 1), np.diff(ptr))
+    M = sp.csr_matrix((np.ones(len(idx)), (col, pi[idx])), shape=(len(ptr) - 1, len(up)))
+    M.data[:] = 1.0                                      # ruptures x faults: 1 where the rupture has a subsection on it
+    A = sp.csr_matrix(M.T @ M)                           # faults sharing a rupture
+    _, lab = connected_components(A, directed=False)
+    gone = np.zeros(len(up), bool)
+    for c in np.unique(lab[whole_out]):
+        m = lab == c
+        if whole_out[m].all():
+            gone |= m
+    sec = gone[pi]
+    rup = np.asarray(M[:, np.flatnonzero(gone)].sum(1)).ravel() > 0
+    assert not (np.asarray(M[rup][:, np.flatnonzero(~gone)].sum(1)).ravel() > 0).any()   # each lies wholly on them
+    linked = []
+    for k in np.flatnonzero(whole_out & ~gone):
+        nb = A.indices[A.indptr[k]:A.indptr[k + 1]]
+        linked.append((str(up[k]), int((~whole_out[nb]).sum())))
+    partly = [(str(up[k]), int(out_tr[pi == k].sum())) for k in range(len(up))
+              if not keep[k] and out_tr[pi == k].any() and not whole_out[k]]
+    return dict(sec=sec, rup=rup, parents=sorted(((str(up[k]), int((pi == k).sum())) for k in np.flatnonzero(gone)),
+                                                 key=lambda t: (-t[1], t[0])),
+                kept_whole=int(keep[pi].sum()), linked=sorted(linked, key=lambda t: t[0]),
+                partly=sorted(partly, key=lambda t: (-t[1], t[0])))
 
 if __name__ == '__main__':
     import sys
     o = outside(sys.argv[1])
-    print(f'{int(o["sec"].sum())} of {len(o["sec"])} subsections and {int(o["rup"].sum()):,} of {len(o["rup"]):,} ruptures '
-          f'entirely outside the CSEP region ({o["kept_whole"]} subsections of {", ".join(KEEP)} kept whole); ' + ', '.join(f'{a} {b}' for a, b in o['parents']))
+    print(f'{int(o["sec"].sum())} of {len(o["sec"])} subsections and {int(o["rup"].sum()):,} of {len(o["rup"]):,} ruptures left '
+          f'out: ' + (', '.join(f'{a} {b}' for a, b in o['parents']) or 'none'))
+    print(f'kept: {o["kept_whole"]} subsections of {", ".join(KEEP)} (whole); entirely outside but linked by ruptures to '
+          'the region: ' + (', '.join(f'{a} ({b})' for a, b in o['linked']) or 'none'))
+    print('partly outside (kept whole): ' + (', '.join(f'{a} {b}' for a, b in o['partly']) or 'none'))

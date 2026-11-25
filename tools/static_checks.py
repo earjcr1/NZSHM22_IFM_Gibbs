@@ -526,10 +526,10 @@ check(re.findall(r'^CSEP_REGION = (\S+)', cells[0][1], re.M) == ['True'] and "'-
       and "drop_rows=(), drop_cols=()" in src['preliminaries.py'] and "csep_region=bool(z['csep_region'])" in src['cru_common.py']
       and "'CSEP_REGION'" in open(f'{ROOT}/tools/make_summary_pdf.py').read()
       and 'CSEP_REGION' in open(f'{DROOT}/docs/REPORT.md').read() and 'CSEP_REGION' in open(f'{DROOT}/docs/CLAUDE.md').read(),
-      "notebook CSEP_REGION = True (2026-11-26, the user's request): cleaning leaves out the subsections entirely outside the "
-      "CSEP region (their traces touching no cell of the gridded seismicity's grid, the user's choice; "
-      "csep_region.py) and the ruptures with no subsection inside (written as 0); a rupture partly outside kept, its "
-      "magnitude and bin from its whole area; recorded in the problem; run name _csep when on; in the summary's settings "
+      "notebook CSEP_REGION = True (2026-11-26, the user's request): cleaning leaves out the faults entirely outside the "
+      "CSEP region (every subsection's trace touching no cell of the gridded seismicity's grid) whose cluster of "
+      "rupture-linked faults lies wholly outside, with their slip-rate rows and ruptures (written as 0); faults partly "
+      "outside or linked to the region, and the Alpine Fault, kept whole (csep_region.py); recorded in the problem; run name _csep when on; in the summary's settings "
       "table (not the figures'); documented in REPORT.md and CLAUDE.md; run_quick_checks.sh pins it off")
 
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented

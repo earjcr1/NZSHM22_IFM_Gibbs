@@ -853,9 +853,10 @@ def main():
            '(\u03bc 3\u00d710\u00b9\u2070 Pa, M = log\u2081\u2080 A + 4.2, A in km\u00b2): '
            + ('NZSHM22\u2019s, the rupture set\u2019s own slips' if mcon == 9.05 else
               f'every slip {10 ** (mcon - 9.05):.3f} times the rupture set\u2019s (NZSHM22\u2019s 9.05)')],
-          ['CSEP_REGION', str(eepr), 'the subsections and ruptures entirely outside the CSEP region (the gridded '
-           'seismicity\u2019s footprint) left out: the outside subsections\u2019 slip rates and the ruptures with no '
-           'subsection inside (written as 0); a rupture partly outside kept, its magnitude from its whole area'
+          ['CSEP_REGION', str(eepr), 'the faults entirely outside the CSEP region (the gridded seismicity\u2019s '
+           'footprint) whose ruptures reach no fault inside it left out, with their slip rates and ruptures (written as '
+           '0); a fault partly outside, or linked to the region by a rupture, kept whole with all its ruptures, and the '
+           'whole Alpine Fault'
            if eepr else 'every subsection and rupture of the rupture set, inside the CSEP region or not'],
           ['SPLIT_MERGE', f'{smrg:g}', f'{smrg:,} split/merge proposals per chain per sweep (gibbs.py --split-merge): one '
            'rupture\u2019s rate moved to two shorter ruptures that make it up, or back; they change how fast the sampler '
