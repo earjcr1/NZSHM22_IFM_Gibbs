@@ -14,7 +14,7 @@ import subprocess
 import sys
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCRIPTS = ['notebook_steps.py', 'styron_factor.py', 'plot_along_strike.py', 'gibbs.py', 'cru_common.py', 'preliminaries.py', 'block_fit.py', 'summarize_runs.py', 'compare_runs.py', 'compare_priors.py', 'select_draws.py', 'plot_rate_magnitude.py', 'plot_slip_rates.py', 'plot_paleo_rates.py', 'plot_slip_sections.py', 'check_convergence.py', 'make_tables.py', 'make_solution.py', 'plate_rate.py', 'paleo_misfit.py', 'cfm_sliprates.py', 'best_fit_as_fitted.py', 'timeframe_sliprates.py', 'mfd_gr.py', 'run_config.py', 'run_plan.py', 'plot_targets.py', 'dispersed_starts.py', 'covariance.py', 'rupture_set_inputs.py', 'fault_polygons.py', 'trace_slip_rows.py', 'split_merge.py', 'compare_reps.py', 'sparsify_kept.py']
+SCRIPTS = ['notebook_steps.py', 'styron_factor.py', 'plot_along_strike.py', 'gibbs.py', 'cru_common.py', 'preliminaries.py', 'block_fit.py', 'summarize_runs.py', 'compare_runs.py', 'compare_priors.py', 'select_draws.py', 'plot_rate_magnitude.py', 'plot_slip_rates.py', 'plot_paleo_rates.py', 'plot_slip_sections.py', 'check_convergence.py', 'make_tables.py', 'make_solution.py', 'plate_rate.py', 'paleo_misfit.py', 'cfm_sliprates.py', 'best_fit_as_fitted.py', 'timeframe_sliprates.py', 'mfd_gr.py', 'run_config.py', 'run_plan.py', 'plot_targets.py', 'dispersed_starts.py', 'covariance.py', 'rupture_set_inputs.py', 'fault_polygons.py', 'trace_slip_rows.py', 'split_merge.py', 'compare_reps.py', 'sparsify_kept.py', 'checkup.py', 'sbc.py']
 TOOLS = ['run_nb.py', 'run_quick_checks.sh', 'static_checks.py', 'compare_mfd.py', 'psis.py']
 DOCS = ['docs/CLAUDE.md', 'docs/REPORT.md', 'docs/TESTING.md', 'docs/sampler-design.md']
 DROOT = ROOT if os.path.isdir(os.path.join(ROOT, 'docs')) else os.path.dirname(os.path.abspath(ROOT))   # where docs/ is
@@ -498,13 +498,16 @@ check(not cc and "'nnls_vectors.npz'" in src['preliminaries.py'],
       f'no best fit in the notebook since 2026-11-21 (cells naming nnls: {cc}); preliminaries.py still writes nnls_vectors.npz '
       'without --no-nnls (tests)')
 check("'nnls_vectors.csv'" in src['preliminaries.py'], 'preliminaries.py also writes the best fit as a table, nnls_vectors.csv')
-cc = [i for i, c in cells if "'make_solution.py'" in c and 'sh(' in c]   # the solutions cell, the last
+check("sh('checkup.py', _run" in cells[-1][1] and 'write_timings()' in cells[-1][1]
+      and sum('write_timings()' in c for _, c in cells) == 1,
+      'the last cell runs the checkup (tools/checkup.py) on every run, then writes the timings (2026-11-25, the user\'s request)')
+cc = [i for i, c in cells if "'make_solution.py'" in c and 'sh(' in c]   # the solutions cell, the last but the checkup's
 check(re.findall(r"^RUPTURE_SET = ('[^']*')", src['run_config.py'], re.M) == ["'auto'"] and "find_rupture_set(g['DATA_DIR'])" in STEPS
-      and '\ndef rupture_dir():' in STEPS and len(cc) == 1 and cc[0] == cells[-1][0]
+      and '\ndef rupture_dir():' in STEPS and len(cc) == 1 and cc[0] == cells[-2][0]
       and all("'nnls/nnls_vectors.npz'" not in c and "'--column', 'mean'" in c and "'--ruptures', _rd" in c and 'rupture_dir()' in c
               for i, c in cells if i in cc)
       and "os.path.join(os.path.dirname(stem), 'nnls')" in src['preliminaries.py'] and {'rupture_set', 'rupture_dir'} <= set(keys or []),
-      f"the last cell ({cc}) writes the posterior mean as an OpenSHA solution (make_solution.py) for the rupture set found "
+      f"the last cell but the checkup's ({cc}) writes the posterior mean as an OpenSHA solution (make_solution.py) for the rupture set found "
       "then (RUPTURE_SET = 'auto'), recorded; a best fit, when cleaning makes one (tests), goes into RUN_DIR/nnls/")
 
 check(re.findall(r'^MOMENT_CONSTANT = (\S+)', cells[0][1], re.M) == ['9.05'] and "'--moment-constant'" in STEPS

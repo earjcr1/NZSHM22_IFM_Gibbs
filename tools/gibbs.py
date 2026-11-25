@@ -5673,6 +5673,96 @@ def rupture_bins(P, rows, block):
     return bins
 
 
+def _sbc_draw(term, lo, hi, rng, n=20001, what=''):
+    """One draw from the density proportional to exp(-term(x)) on [lo, hi], widened until both ends carry under 1e-12 of
+    it (term: a vectorized function, convex enough in its tails to be normalizable), by the inverse of its CDF on a grid."""
+    for _ in range(12):
+        x = np.linspace(lo, hi, n)
+        f = term(x)
+        w = np.exp(-(f - f.min()))
+        if w[0] < 1e-12 * w.max() and w[-1] < 1e-12 * w.max() and np.isfinite(w).all():
+            c = np.concatenate([[0.0], np.cumsum(0.5 * (w[1:] + w[:-1]))])
+            return float(np.interp(rng.random() * c[-1], c, x))
+        span = hi - lo
+        lo, hi = (lo - span if w[0] >= 1e-12 * w.max() else lo), (hi + span if w[-1] >= 1e-12 * w.max() else hi)
+    raise SystemExit(f'--sbc-truth: the {what} term is not normalizable on any grid tried')
+
+
+def sbc_setup(T, a, scale, pm_rows, mf_rows):
+    """sbc.py's simulation-based calibration (2026-11-25, the user's request). --sbc-prior: the data's terms switched off
+    (the slip-rate rows' tables, the paleo sites' and the MFD bins' curves set to 0), leaving the prior, the summed slip
+    rates' term and the hard constraints, the distribution the truths are drawn from. --sbc-truth FILE (one rate per kept
+    rupture) with --sbc-seed S: each data row's observation simulated from the likelihood as coded, so that the run is a
+    replicate of the calibration. Every term is a function of the row's prediction about a location (a slip-rate row's
+    table of its residual y - d; a curve of v = ln y about V0), so the likelihood integrates to the same constant over
+    the location whatever the rates: drawing e from the row's own term, exp(-term(e)), and moving the location so that
+    the truth's prediction sits at e simulates the observation exactly (a section's rows each get their own draw, the
+    sampler treating them as separate rows). The hard limits stay where they were in the prediction. Writes OUT_sbc.npz."""
+    rows_s = np.zeros(0, np.int64)
+    if getattr(T, 'split', None) is not None and 'tab' in T.split:
+        rows_s = np.flatnonzero(T.split['L2'][:T.n_data] < 0)          # the slip-rate rows' tables (not the strips')
+    PM = T.lw.get('PM') if T.lw is not None else None
+    rows_c = np.flatnonzero(PM['I'] >= 0) if PM is not None else np.zeros(0, np.int64)
+    if a.sbc_prior:
+        tb = T.split['tab'] if len(rows_s) else None
+        for t_ in np.unique(-T.split['L2'][rows_s].astype(np.int64) - 1) if len(rows_s) else []:
+            o0, o1 = tb['OFF'][t_], tb['OFF'][t_ + 1]
+            tb['F'][o0:o1] = 0.0
+            tb['D'][o0:o1] = 0.0
+        if PM is not None:
+            for k_ in ('F', 'D', 'K'):
+                PM[k_] = np.ascontiguousarray(np.zeros_like(PM[k_]))
+        print(f'SBC prior (--sbc-prior): the data\'s terms switched off ({len(rows_s)} slip-rate rows\' tables, '
+              f'{len(rows_c)} curves); the prior, the summed slip rates\' term and the hard constraints remain')
+        return
+    from cru_common import hermite_eval
+    x = np.load(a.sbc_truth)
+    if x.ndim != 1 or len(x) != T.n:
+        raise SystemExit(f'--sbc-truth {a.sbc_truth}: one rate per kept rupture ({T.n}) expected, not {x.shape}')
+    U = T.init((x if scale is None else x / scale)[None, :])
+    y = (T.residual(U) + T.d)[0]
+    if T.rlo is not None and T.band_outside(T.residual(U)).any():
+        raise SystemExit('--sbc-truth: the truth leaves rows outside the hard limits (not a draw of the constrained prior)')
+    rng = np.random.default_rng([int(a.sbc_seed), 2026, 11, 25])
+    tb = T.split['tab'] if len(rows_s) else None
+    e_s, d_old = np.zeros(len(rows_s)), T.d[rows_s].copy()
+    for i, r in enumerate(rows_s):
+        t_ = int(-T.split['L2'][r] - 1)
+        n_ = int(tb['OFF'][t_ + 1] - tb['OFF'][t_])
+        lo_ = float(tb['E0'][t_])
+        hi_ = lo_ + (n_ - 1) / float(tb['IH'][t_])
+        e_s[i] = _sbc_draw(lambda e: 0.5 * hermite_eval(tb, np.full(len(e), t_), e), lo_ - 0.5 * (hi_ - lo_),
+                           hi_ + 0.5 * (hi_ - lo_), rng, what=f'slip-rate row {r}\'s')
+    d_new = y[rows_s] - e_s
+    v_true, v_e, t_c = np.zeros(len(rows_c)), np.zeros(len(rows_c)), np.zeros(len(rows_c), np.int64)
+    for i, r in enumerate(rows_c):
+        t_ = int(PM['I'][r])
+        t_c[i] = t_
+        v0_, sp_ = float(PM['V0'][t_]), PM['H'] * (PM['NG'] - 1)
+        v_e[i] = _sbc_draw(lambda v: _pm_f_np(PM, np.full(len(v), t_), v), v0_ - 0.5 * sp_, v0_ + 1.5 * sp_, rng,
+                           what=f'row {r}\'s curve')
+        v_true[i] = np.log(max(y[r], 1e-300))
+    if len(rows_s):                                     # the slip-rate rows' locations moved; their limits kept in y
+        if T.rlo is not None:
+            T.rlo[rows_s] += d_old - d_new
+            T.rhi[rows_s] += d_old - d_new
+        T.d[rows_s] = d_new
+        if T.lw is not None and 'DY' in T.lw:
+            T.lw['DY'] = np.ascontiguousarray(np.array(T.lw['DY'], np.float64))
+            T.lw['DY'][rows_s] = d_new
+    if len(rows_c):
+        V0 = np.array(PM['V0'], np.float64)
+        V0[t_c] += v_true - v_e
+        PM['V0'] = np.ascontiguousarray(V0)
+    np.savez(f'{a.out}_sbc.npz', seed=int(a.sbc_seed), rows_slip=rows_s, e_slip=e_s, d_old=d_old, d_new=d_new,
+             rows_curve=rows_c, v_true=v_true, v_e=v_e, truth_y=y)
+    R_ = T.residual(U)[0]
+    chk = float(np.max(np.abs(R_[rows_s] - e_s))) if len(rows_s) else 0.0
+    print(f'SBC replicate (--sbc-truth {os.path.basename(a.sbc_truth)}, --sbc-seed {a.sbc_seed}): {len(rows_s)} slip-rate '
+          f'rows\' targets and {len(rows_c)} curves\' locations simulated from the truth (each row\'s own term); the truth\'s '
+          f'residuals match the draws to {chk:.1e}')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--problem', default='cru_clean.npz')
@@ -5810,6 +5900,11 @@ def main():
                          'reversible-jump moves between a rupture and the two ruptures that together are it (split_merge.py), '
                          'with the two\'s rates in proportion to keep every slip-rate row as it is: rate moved between '
                          'magnitude bins in one step. Exact; needs --rupture-set and the fractions on drawn')
+    ap.add_argument('--sbc-prior', action='store_true', help='sbc.py: the data\'s terms switched off (the truths\' '
+                    'distribution: the prior, the summed slip rates and the hard constraints)')
+    ap.add_argument('--sbc-truth', default=None, help='sbc.py: a truth (one rate per kept rupture, .npy); each data row\'s '
+                    'observation simulated from it with --sbc-seed')
+    ap.add_argument('--sbc-seed', type=int, default=0, help='sbc.py: the simulated observations\' seed')
     ap.add_argument('--split-merge-scale', type=float, default=1.0, metavar='C',
                     help='--split-merge: the sd of a split\'s deviation from the exact proportion, in ln rate, '
                          'C sigma / (u_A |G_A|) (about C in the slip-rate rows\' misfit), at most 1 (default C = 1)')
@@ -6713,6 +6808,10 @@ def main():
             print(f'fit check as fitted: a draw\'s chi2 as the likelihood scores it should be near {m_:.0f} +- {np.sqrt(v_):.0f} if the '
                   f'uncertainties are right (each group\'s misfit\'s own mean and variance: ' + '; '.join(parts_)
                   + f'; cleaning\'s, for the Gaussians: {float(fe_[0]):.0f} +- {float(fe_[1]):.0f})')
+    if a.sbc_prior or a.sbc_truth:                 # sbc.py's simulation-based calibration
+        if a.sbc_prior and a.sbc_truth:
+            raise SystemExit('--sbc-prior and --sbc-truth: give one')
+        sbc_setup(T, a, scale, pm_rows, mf_rows)
     print(f'Gibbs: {a.chains} chains x {a.sweeps} sweeps (burn {a.burn}, thin {a.thin}), prior {a.prior}, backend {a.backend}, '
           f'threads {a.threads}; monitoring parameters {mon}')
     Gr = sp_csc(P['G']).tocsr()
