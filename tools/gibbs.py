@@ -1730,6 +1730,7 @@ static double sm_loglik(int64_t nt, const int32_t *tl, const double *dv, const d
     }
     return -0.5 * dchi / s2 - dlw;
 }
+#define SMCLS(u) ((u) < 1e-4 ? 0 : (u) < 1e-3 ? 1 : (u) < 1e-2 ? 2 : 3)   /* the split/merge diagnostic's size classes */
 void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int32_t *indices, const double *data,
                     const double *csq, double sigma, int64_t NLIK, const int32_t *TA, const int32_t *TB, const int32_t *TC,
                     const double *LAB, const double *LAC, const int64_t *AP, const int64_t *BP, const int32_t *BL,
@@ -1738,19 +1739,24 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
                     const double *LD, const double *DY, const pmctx *PM, const double *SL2, const double *SH2,
                     const int64_t *SBIN, int64_t SB, const double *LOD, const double *ZLO, const double *KU,
                     const double *LLO, const double *LHI, const double *SC, double zlo, double zhi, double gam,
-                    int64_t *CNT)
+                    int64_t *CNT, int64_t *SBST)
 {
+    /* SBST (optional, a diagnostic since 2026-11-25): per chain, A's bin and size class (its scaled rate, a share of its
+       bin's target: below 1e-4, 1e-4 to 1e-3, 1e-3 to 1e-2, above), K x SB x 4 x 6: splits tried, accepted, merges tried,
+       accepted, merges accepted that undo a split accepted in the same call, splits that undo a merge in the same call */
     const double s2 = sigma * sigma, LN2 = 0.69314718055994531, HL2PI = 0.91893853320467274;   /* ln 2, ln(2 pi) / 2 */
     int64_t *onl = (int64_t *)malloc(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));   /* the ruptures on in H, and where */
     int64_t *pos = (int64_t *)malloc(sizeof(int64_t) * (size_t)(n > 0 ? n : 1));   /* each is in that list */
     double *dv = (double *)malloc(sizeof(double) * (size_t)(N > 0 ? N : 1));
     int32_t *tl = (int32_t *)malloc(sizeof(int32_t) * (size_t)(N > 0 ? N : 1));
     unsigned char *mk = (unsigned char *)calloc((size_t)(N > 0 ? N : 1), 1);
+    unsigned char *flg = SBST ? (unsigned char *)malloc((size_t)(n > 0 ? n : 1)) : NULL;   /* bit 0 split, bit 1 merged */
     for (int64_t k = 0; k < K; k++) {
         double *x = X + k * n, *r = R + k * N;
         uint64_t *s = rng + 4 * k;
         const double *LODk = LOD + k * SB;
-        int64_t *cn = CNT ? CNT + k * SB : NULL, *st = STATS + 4 * k;
+        int64_t *cn = CNT ? CNT + k * SB : NULL, *st = STATS + 4 * k, *sb = SBST ? SBST + k * SB * 24 : NULL;
+        if (flg) memset(flg, 0, (size_t)n);
         int64_t nh = 0;
         for (int64_t i = 0; i < n; i++)
             if (INH[i] && x[i] > 0.0) { pos[i] = nh; onl[nh++] = i; }
@@ -1786,6 +1792,7 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
             if (split) {
                 st[0]++;
                 uA = x[A];
+                if (sb) sb[(SBIN[A] * 4 + SMCLS(uA)) * 6 + 0]++;
                 const double zA = log(uA), sd = sm_sd(zA, csq[A], smc, sigma, smax), v = sd * stdnorm(s);
                 const double zB = zA + LAB[t] + v, zC = zA + LAC[t] - v;
                 uB = exp(zB); uC = exp(zC);
@@ -1810,6 +1817,7 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
                 const double wB = log(uB) - LAB[t], wC = log(uC) - LAC[t];
                 const double v = 0.5 * (wB - wC), zA = 0.5 * (wB + wC), sd = sm_sd(zA, csq[A], smc, sigma, smax);
                 uA = exp(zA);
+                if (sb) sb[(SBIN[A] * 4 + SMCLS(uA)) * 6 + 2]++;
                 if (!(uA > 0.0) || !isfinite(uA)) continue;
                 const double lpA = ss_on_lp(A, uA, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam);
                 if (lpA == -INFINITY) continue;
@@ -1838,6 +1846,7 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
                     pos[B] = nh; onl[nh++] = B;
                     if (INH[C]) { pos[C] = nh; onl[nh++] = C; }
                     if (cn) { cn[SBIN[A]]--; cn[SBIN[B]]++; cn[SBIN[C]]++; }
+                    if (sb) { sb[(SBIN[A] * 4 + SMCLS(uA)) * 6 + 1]++; if (flg[A] & 2) sb[(SBIN[A] * 4 + SMCLS(uA)) * 6 + 5]++; flg[A] |= 1; }
                     st[1]++;
                 } else {
                     x[A] = uA; x[B] = 0.0; x[C] = 0.0;
@@ -1845,6 +1854,7 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
                     if (INH[C]) { const int64_t pc = pos[C], last = onl[--nh]; onl[pc] = last; pos[last] = pc; }
                     pos[A] = nh; onl[nh++] = A;
                     if (cn) { cn[SBIN[A]]++; cn[SBIN[B]]--; cn[SBIN[C]]--; }
+                    if (sb) { sb[(SBIN[A] * 4 + SMCLS(uA)) * 6 + 3]++; if (flg[A] & 1) sb[(SBIN[A] * 4 + SMCLS(uA)) * 6 + 4]++; flg[A] |= 2; }
                     st[3]++;
                 }
             }
@@ -1852,6 +1862,7 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
         }
     }
     free(onl); free(pos); free(dv); free(tl); free(mk);
+    if (flg) free(flg);
 }
 
 /* ---- transfer moves: exact draws along fixed directions v (library from build_transfers.py).
@@ -1991,7 +2002,7 @@ def build_kernel():
     L.swap_run.argtypes = [I] * 3 + [P] * 4 + [I] + [P] * 4 + [D] + [P] * 6 + [P] * 4 + [P] + [P, P] + [P] + [P, I] + [P] * 6 + [D] * 3 + [P, D, P, P]
     L.swap_run.restype = None
     L.splitmerge_run.argtypes = ([I] * 3 + [P] * 4 + [D, I] + [P] * 9 + [I, D, D] + [P] * 4 + [P] * 6 + [P] + [P, P] + [P, I]
-                                 + [P] * 6 + [D] * 3 + [P])
+                                 + [P] * 6 + [D] * 3 + [P, P])
     L.splitmerge_run.restype = None
     L.transfer_run.argtypes = [I] * 4 + [P] * 9 + [D, I, D, D, D] + [P] * 4
     L.transfer_run.restype = None
@@ -2519,7 +2530,7 @@ def set_split_merge(T, TA, TB, TC, lab, lac, nprop, scale=1.0, smax=1.0):
     return T.sm
 
 
-def splitmerge_c(lib, T, X, R, rng, stats, threads=1, LOD=None, KC=None, CNT=None):
+def splitmerge_c(lib, T, X, R, rng, stats, threads=1, LOD=None, KC=None, CNT=None, SBST=None):
     """--split-merge: T.sm['nprop'] split/merge proposals per chain (splitmerge_run); stats (K x 4, int64): splits proposed
     and accepted, merges proposed and accepted, added to. The rows the likelihood scores: those gibbs_run's passes do (rows
     before n_fit with the column passes, every row without them)."""
@@ -2546,7 +2557,8 @@ def splitmerge_c(lib, T, X, R, rng, stats, threads=1, LOD=None, KC=None, CNT=Non
                            _ptr(sbin), SB, ctypes.c_void_p(LOD.ctypes.data + k0 * SB * 8),
                            None if T.zlo_vec is None else _ptr(T.zlo_vec), None if T.ku_vec is None else _ptr(T.ku_vec),
                            _ptr(KC[0]), _ptr(KC[1]), _ptr(KC[2]), T.zlo, T.zhi, T.gam,
-                           None if CNT is None else ctypes.c_void_p(CNT.ctypes.data + k0 * SB * 8))
+                           None if CNT is None else ctypes.c_void_p(CNT.ctypes.data + k0 * SB * 8),
+                           None if SBST is None else ctypes.c_void_p(SBST.ctypes.data + k0 * SB * 24 * 8))
     if len(groups) == 1:
         work(groups[0])
     else:
@@ -3162,6 +3174,8 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
         MUZ, KZ = np.ascontiguousarray(hmu[:, H.bins]), 0.5 / htau ** 2
     SS = T.ss if T.pkind == 3 else None
     SM, LOD = np.zeros((K, T.n)), np.zeros((K, SS['B'] if SS is not None else 1))   # LOD: log odds per chain and bin
+    smbins = np.zeros((K, LOD.shape[1], 4, 6), np.int64) if split_merge else None   # --split-merge by A's bin and size
+                                                                                     # (a diagnostic, 2026-11-25)
     if SS is not None:
         SM = np.ascontiguousarray(np.where(X > 0, X, np.exp(T.zhi)))
     R = T.residual(X)
@@ -3298,7 +3312,7 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
             if SS is not None and not collapse:
                 update_pi(counted=backend == 'c')
             if split_merge:                                  # --split-merge: given the fractions on just drawn (the
-                splitmerge_c(lib, T, X, R, rng, smstats, threads, LOD, KC, CNT)   # counts it changes, CNT, kept current)
+                splitmerge_c(lib, T, X, R, rng, smstats, threads, LOD, KC, CNT, smbins)   # counts it changes, CNT, kept current)
             if T.mstep is not None and T.mstep.get('joint'):   # --mfd-gr-tau: each chain's b and level, given its bins
                 mjoint_update(T.mstep, R, g)
             if H is not None:
@@ -3478,6 +3492,7 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
     tr['transfer_stats'] = tstats       # per chain: moves made, moves involving a rate above 1e-6
     if split_merge:                     # per chain: splits tried (a triple to split into), accepted; merges tried, accepted;
         tr['split_merge'] = smstats     # of nprop proposals per chain each sweep
+        tr['split_merge_bins'] = smbins   # per chain, A's bin and size class: the four counts and two undo counts
         tr['split_merge_nprop'], tr['split_merge_scale'] = int(T.sm['nprop']), float(T.sm['scale'])
     tr['monitor'] = monitor
     if out:
