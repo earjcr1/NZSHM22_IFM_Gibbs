@@ -559,6 +559,11 @@ check(re.findall(r'^SLIP_SUM_WEIGHTS = (\S+)', cells[0][1], re.M) == ["'crossing
       "counts once per strip; 'extent' (each subsection's own extent's fraction, before) the command lines' default, so older "
       "runs' commands repeat; runs from before it read as 'extent' (cru_common, run_plan); run name _crossings; summary row")
 
+check("selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int64_t *SBST, const stctx *ST)' in src['gibbs.py']
+      and "T.ss is None or transfers):" in src['gibbs.py'],
+      "split/merge moves score the MFD term (--mfd-gr-tau, --mfd-step-sd; splitmerge_run's ST, 2026-11-26; an error before), "
+      "with its exact test selftest_splitmerge('mfdterm')")
+
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
 MODEL_SETTINGS = [
                   'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',

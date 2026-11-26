@@ -346,7 +346,7 @@ def main():
         MISSING.append('paleo misfit term')
     mm_re = r'^MFD misfit \((?:--mfd-misfit log10;|log10 part,).*?\): ([\d.]+) on average \(5-95% ([\d.]+)-([\d.]+)\)'
     mmr = [tuple(float(x) for x in m.groups()) for m in (re.search(mm_re, t, re.M) for t in logs) if m] if mmis != 'gaussian' else []
-    if mmis != 'gaussian' and not mmr:
+    if mmis != 'gaussian' and not mmr and not mtau:     # (with MFD_GR_TAU the bins' term is the G-R curve's, above)
         MISSING.append('MFD misfit term')
     pm_poor = grab(log0, r'(\d+) site\(s\) above [\d.]+ decades', 'paleo curves', int) if pmis != 'gaussian' else None
     wlogs = sorted(glob.glob(os.path.join(PR, 'workflow_log_*.txt')))
@@ -1107,7 +1107,8 @@ def main():
          + ('<br/>• <b>Summed slip rates.</b> A soft term in the misfit: along every cross-section perpendicular to the plate '
             f'motion {xsec_txt}, the model\u2019s slip along the plate motion added up (each fault\u2019s slip vector projected on '
             'it) should match the targets\u2019 added up, within that sum\u2019s '
-            'uncertainty, each subsection counting once in all; each ' + f'{cfg.get("slip_sum_l0", 8.5):g}' + ' km of the '
+            'uncertainty, ' + ('each fault counting once wherever a cross-section crosses it' if ssw == 'crossings'
+                               else 'each subsection counting once in all') + '; each ' + f'{cfg.get("slip_sum_l0", 8.5):g}' + ' km of the '
             'plate boundary counts as one measurement, and it is recorded apart from χ² (' + tt('plate_rate.txt') + ').'
             if ssum else ''))
 

@@ -1739,8 +1739,12 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
                     const double *LD, const double *DY, const pmctx *PM, const double *SL2, const double *SH2,
                     const int64_t *SBIN, int64_t SB, const double *LOD, const double *ZLO, const double *KU,
                     const double *LLO, const double *LHI, const double *SC, double zlo, double zhi, double gam,
-                    int64_t *CNT, int64_t *SBST)
+                    int64_t *CNT, int64_t *SBST, const stctx *ST)
 {
+    /* ST (optional, since 2026-11-26): the MFD steps' term (--mfd-step-sd) or the bins about each chain's G-R curve
+       (--mfd-gr-tau), as gibbs_run's; a move changes at most three bins' predictions, so the term's change is the
+       quadratic form's over them: with d_b = ln y1_b - ln y0_b, half the change of S is
+       sum_b d_b (H_b + A_bb lam_b) + d' A d / 2, A over the changed bins. Each chain's lam and H filled at its start. */
     /* SBST (optional, a diagnostic since 2026-11-25): per chain, A's bin and size class (its scaled rate, a share of its
        bin's target: below 1e-4, 1e-4 to 1e-3, 1e-3 to 1e-2, above), K x SB x 4 x 6: splits tried, accepted, merges tried,
        accepted, merges accepted that undo a split accepted in the same call, splits that undo a merge in the same call */
@@ -1751,8 +1755,12 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
     int32_t *tl = (int32_t *)malloc(sizeof(int32_t) * (size_t)(N > 0 ? N : 1));
     unsigned char *mk = (unsigned char *)calloc((size_t)(N > 0 ? N : 1), 1);
     unsigned char *flg = SBST ? (unsigned char *)malloc((size_t)(n > 0 ? n : 1)) : NULL;   /* bit 0 split, bit 1 merged */
+    const int64_t NBs = ST ? ST->NB : 0;
+    double *slam = ST ? (double *)malloc(sizeof(double) * (size_t)NBs) : NULL;
+    double *shh = ST ? (double *)malloc(sizeof(double) * (size_t)NBs) : NULL;
     for (int64_t k = 0; k < K; k++) {
         double *x = X + k * n, *r = R + k * N;
+        if (ST) st_fill(ST, r, slam, shh, k);
         uint64_t *s = rng + 4 * k;
         const double *LODk = LOD + k * SB;
         int64_t *cn = CNT ? CNT + k * SB : NULL, *st = STATS + 4 * k, *sb = SBST ? SBST + k * SB * 24 : NULL;
@@ -1837,9 +1845,31 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
             const int64_t cols[3] = {A, B, C};
             const double dx[3] = {split ? -uA : uA, split ? uB : -uB, split ? uC : -uC};
             const int64_t nt = sm_rows(indptr, indices, data, cols, dx, dv, tl, mk);
-            const double ll = sm_loglik(nt, tl, dv, r, NLIK, s2, RLO, RHI, SL2, SH2, LW, LWL, LD, DY, PM);
+            double ll = sm_loglik(nt, tl, dv, r, NLIK, s2, RLO, RHI, SL2, SH2, LW, LWL, LD, DY, PM);
+            int64_t sbn = 0, sbb[3];
+            double sdl[3];
+            if (ST && ll > -INFINITY) {   /* the MFD term: the bins whose rows the move changes */
+                for (int64_t b = 0; b < NBs && sbn < 3; b++) {
+                    const int64_t j = ST->row[b];
+                    if (!mk[j] || dv[j] == 0.0) continue;
+                    const double y0 = r[j] + ST->dy[b], y1 = y0 + dv[j];
+                    if (!(y1 > 0.0)) { ll = -INFINITY; break; }
+                    sbb[sbn] = b; sdl[sbn++] = log(y1) - log(y0);
+                }
+                if (ll > -INFINITY && sbn) {
+                    double hs = 0.0;
+                    for (int64_t a = 0; a < sbn; a++) {
+                        const int64_t b = sbb[a];
+                        hs += sdl[a] * (shh[b] + ST->A[b * NBs + b] * slam[b]);
+                        for (int64_t c2 = 0; c2 < sbn; c2++) hs += 0.5 * sdl[a] * ST->A[b * NBs + sbb[c2]] * sdl[c2];
+                    }
+                    ll -= hs;
+                }
+            }
             if (ll > -INFINITY && log(unif(s)) < lr + ll) {
                 for (int64_t u = 0; u < nt; u++) r[tl[u]] += dv[tl[u]];
+                for (int64_t a = 0; a < sbn; a++)   /* the MFD term's lam and H follow the changed bins */
+                    st_update(ST, slam, shh, sbb[a], r[ST->row[sbb[a]]] + ST->dy[sbb[a]]);
                 if (split) {
                     x[A] = 0.0; x[B] = uB; x[C] = uC;
                     { const int64_t pa = pos[A], last = onl[--nh]; onl[pa] = last; pos[last] = pa; }
@@ -1863,6 +1893,7 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
     }
     free(onl); free(pos); free(dv); free(tl); free(mk);
     if (flg) free(flg);
+    if (slam) { free(slam); free(shh); }
 }
 
 /* ---- transfer moves: exact draws along fixed directions v (library from build_transfers.py).
@@ -2002,7 +2033,7 @@ def build_kernel():
     L.swap_run.argtypes = [I] * 3 + [P] * 4 + [I] + [P] * 4 + [D] + [P] * 6 + [P] * 4 + [P] + [P, P] + [P] + [P, I] + [P] * 6 + [D] * 3 + [P, D, P, P]
     L.swap_run.restype = None
     L.splitmerge_run.argtypes = ([I] * 3 + [P] * 4 + [D, I] + [P] * 9 + [I, D, D] + [P] * 4 + [P] * 6 + [P] + [P, P] + [P, I]
-                                 + [P] * 6 + [D] * 3 + [P, P])
+                                 + [P] * 6 + [D] * 3 + [P, P, P])
     L.splitmerge_run.restype = None
     L.transfer_run.argtypes = [I] * 4 + [P] * 9 + [D, I, D, D, D] + [P] * 4
     L.transfer_run.restype = None
@@ -2558,7 +2589,7 @@ def splitmerge_c(lib, T, X, R, rng, stats, threads=1, LOD=None, KC=None, CNT=Non
                            None if T.zlo_vec is None else _ptr(T.zlo_vec), None if T.ku_vec is None else _ptr(T.ku_vec),
                            _ptr(KC[0]), _ptr(KC[1]), _ptr(KC[2]), T.zlo, T.zhi, T.gam,
                            None if CNT is None else ctypes.c_void_p(CNT.ctypes.data + k0 * SB * 8),
-                           None if SBST is None else ctypes.c_void_p(SBST.ctypes.data + k0 * SB * 24 * 8))
+                           None if SBST is None else ctypes.c_void_p(SBST.ctypes.data + k0 * SB * 24 * 8), _st_ptr(T, k0))
     if len(groups) == 1:
         work(groups[0])
     else:
@@ -3160,9 +3191,9 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
         raise NotImplementedError('the band is not implemented for transfer moves or the hierarchical prior')
     split_merge = bool(split_merge and getattr(T, 'sm', None) is not None)
     smstats = np.zeros((K, 4), np.int64)                 # --split-merge, per chain: splits tried, accepted; merges tried,
-    if split_merge and (backend != 'c' or T.pkind != 3 or T.ss is None or T.mstep is not None or transfers):   # accepted
-        raise NotImplementedError('split/merge moves (--split-merge) need spike-and-slab and the C kernel, without the MFD '
-                                  'steps\' term or transfer moves')
+    if split_merge and (backend != 'c' or T.pkind != 3 or T.ss is None or transfers):   # accepted (the MFD term: since
+        raise NotImplementedError('split/merge moves (--split-merge) need spike-and-slab and the C kernel, without '   # 2026-11-26)
+                                  'transfer moves')
     if split_merge and getattr(T, 'ss_fold', None) is not None and T.split is not None:
         nb_, ne_ = int(T.ss_fold['NB']), int(T.ss_fold['NB']) + int(T.ss_fold['NSR'])   # the folded rows are Gaussian with
         if not (np.all(T.split['L2'][nb_:ne_] == 1.0) and np.all(T.split['H2'][nb_:ne_] == 1.0)):   # weight 1 in the
@@ -4602,7 +4633,9 @@ def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=4000
     and merge moves after each sweep (nprop a sweep), against a grid integral: each rate's P(on), E[log10 u | on], and the
     two arrangements' probabilities, A alone and B with C. variant 'curve': the slip-rate rows split normals (lopsided
     weights) and the paleo-like row scored by a curve (the paleo tables, scaled out of the Gaussian) with positivity on
-    it, the machinery main() uses at 630k."""
+    it, the machinery main() uses at 630k. variant 'mfdterm' (2026-11-26): the gauss variant with the MFD term's
+    quadratic form (stctx, as --mfd-step-sd and --mfd-gr-tau give it) over the two bins' log totals, S = lam' A lam -
+    2 c' lam, in gibbs_run's updates and in the moves (a move changing both bins at once)."""
     print(f'split/merge moves (--split-merge, {variant}): A and B + C, spike-and-slab, vs a grid integral')
     DA, DB, DC, t0 = 2.0, 1.5, 1.2, 0.3
     al, be = DA / DB, DA / DC
@@ -4630,7 +4663,15 @@ def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=4000
             e = (np.tensordot(G[j], U, 1) - d[j]) / sd[j]
             w = np.where(e < 0, L2s, H2s) if j < 2 else 1.0
             out -= 0.5 * w * e * e
+        if variant == 'mfdterm':                     # the MFD term over the bins' totals (rows 3 and 4, scaled by sd_b)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                lam = np.stack([np.log(np.tensordot(G[3], U, 1) / sd_b + y_off), np.log(np.tensordot(G[4], U, 1) / sd_b + y_off)])
+            S_ = np.einsum('i...,ij,j...->...', lam, Am, lam) - 2.0 * np.tensordot(cm, lam, 1)
+            out -= 0.5 * np.where(np.isfinite(S_), S_, np.inf)
         return out
+    Am = np.array([[0.6, -0.4], [-0.4, 0.6]])              # (variant 'mfdterm': the term's A, its minimum at the targets)
+    y_off = 2.0                                     # an offset in each bin's total, so that either arrangement is allowed
+    cm = Am @ np.log(np.array([tA, tBC]) / sd_b + y_off)
     p_on, e_u, pat = _grid3_exact(loglik, lo10, sv, [1, 0, 0], [2.0, 1.0])
     Gs, ds = G / sd[:, None], d / sd
     if variant == 'curve':
@@ -4648,6 +4689,11 @@ def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=4000
                   F=tab['F'], D=tab['DF'], K=tab['KAPPA'], H=tab['H'], NG=tab['NG'], rows=np.array([], np.int64), eps=1.0,
                   d_data=d, mode='gaussian', b=0.0)
         T.lw = dict(W=np.zeros(5), LD=np.zeros(5), DY=np.ascontiguousarray(ds), rows=np.array([], np.int64), tau=None, PM=pm)
+    if variant == 'mfdterm':                         # the term itself (each bin's total plus the offset: dy = d + offset)
+        T.mstep = dict(row=np.array([3, 4], np.int64), A=np.ascontiguousarray(Am), c=np.ascontiguousarray(cm),
+                       dy=np.ascontiguousarray(ds[[3, 4]] + y_off), bx=np.array([0, 1, 1], np.int32),
+                       gx=np.ascontiguousarray(Gs[[3, 4, 4], [0, 1, 2]]), sigma_s=1.0, pairs=[(0, 1), (0, 1)],
+                       D=np.zeros((1, 2)), e=np.zeros(1), tau=1.0)
     set_split_merge(T, [0], [1], [2], [np.log(al)], [np.log(be)], nprop)
     K = 8
     X0 = np.tile([0.3, 0.0, 0.0], (K, 1))
@@ -5864,7 +5910,7 @@ def main():
                          'perpendicular to the plate motion, the model\'s slip along the plate motion added up (each '
                          'subsection\'s slip vector projected on the local plate motion, signed) against the targets\' '
                          'added up, within the uncertainty of that sum (copies of one fault section\'s slip rate correlated), each '
-                         'subsection counting once in all; on the --cross-sections strips, each weighted its width over '
+                         'subsection weighted as --slip-sum-weights says; on the --cross-sections strips, each weighted its width over '
                          'L0 (--slip-sum-l0; at the default, each strip one extra observation, 72 between the Alpine and '
                          'Cook Strait edges) (plate_rate.py). Recorded apart from chi2')
     ap.add_argument('--slip-sum-weights', default='extent', choices=['crossings', 'extent'],
@@ -5993,6 +6039,7 @@ def main():
         ok &= selftest_fold()
         ok &= selftest_splitmerge('gauss')
         ok &= selftest_splitmerge('curve')
+        ok &= selftest_splitmerge('mfdterm')
         ok &= selftest_splitmerge_counts()
         sys.exit(0 if ok else 1)
     kept = (a.sweeps - a.burn) // a.thin
