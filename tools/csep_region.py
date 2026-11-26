@@ -10,7 +10,8 @@ was EEPAS_REGION for a few hours), FLOOR_ADDOPTIEEPASCOMB_CRU ('hybridEEPAS';
 data/Floor_AddoptiEEPAScomb-CRU_pdf.csv, fault_polygons.GRID_CSV): the union of its 0.1-degree cells (each row a cell's
 centre). The regional MFD the bins are fitted to is that region's, so a fault outside it holds none of the data's
 seismicity. A subsection is outside when its surface trace touches no cell (the user's choice, 2026-11-26: by the trace
-alone, not the fault plane projected to the surface, which would keep 36 more at 630k); a rupture is outside when every
+alone, not the fault plane projected to the surface, which would keep 36 more at 630k; since 2026-11-27, at least half of
+the trace inside, see outside()); a rupture is outside when every
 one of its subsections is. The Alpine Fault is kept whole (KEEP, the user's choice, 2026-11-26): its subsections
 count as inside, so its slip-rate rows and every rupture on it stay. surface() (the plane projected to the surface) is the slip-rate maps' (plot_slip_map.py). The user's rules (2026-11-26): a rupture partly
 outside stays, its magnitude and bin from its whole area; only the outside subsections' slip-rate rows go, along with
@@ -28,6 +29,8 @@ R_EARTH = 6371.0072                                     # km, as OpenSHA's GeoTo
 KEEP = ('Alpine',)                                      # faults kept whole, wherever their subsections lie (the user, 2026-11-26:
                                                         # the entire Alpine Fault and all its ruptures): ParentName X or X: ...
 CELL = 0.1                                              # the grid's spacing, degrees
+INSIDE_FRAC = 0.5                                       # a subsection is inside when at least this share of its trace's length
+                                                        # lies in the cells (the user, 2026-11-27; before: any of it touching one)
 
 
 def _dest(lon, lat, az, d_km):
@@ -68,8 +71,10 @@ def region(grid_csv=None):
 
 
 def outside(rupture_dir, grid_csv=None):
-    """The faults (parent sections) to leave out, and their ruptures (the user's rule, 2026-11-26): a fault goes only if
-    every one of its subsections' traces lies outside the region (KEEP's faults never), and no rupture links it, directly
+    """The faults (parent sections) to leave out, and their ruptures (the user's rule, 2026-11-26; inside revised
+    2026-11-27): a fault goes only if none of its subsections is inside the region, a subsection inside when at least
+    INSIDE_FRAC (half) of its trace's length lies in the cells (until 2026-11-27: any of it touching a cell, which kept
+    West Balleny for 1.9 km of its 81) (KEEP's faults never), and no rupture links it, directly
     or through other faults, to a fault with any subsection inside: its whole cluster of rupture-linked faults lies
     outside. Every rupture on such a fault goes with it (each lies wholly on the cluster). A fault partly inside, or
     linked by ruptures to one, stays whole with all its ruptures, so its "MFD potential" is the same all along it, and
@@ -85,11 +90,19 @@ def outside(rupture_dir, grid_csv=None):
     from make_solution import read_rupture_set
     feats = json.load(open(os.path.join(rupture_dir, 'fault_sections.geojson')))['features']
     reg = prep(region(grid_csv))
-    out_tr = np.zeros(len(feats), bool)                  # each subsection's trace touching no cell
+    from shapely.affinity import scale
+    reg_full = region(grid_csv)
+    out_tr = np.zeros(len(feats), bool)                  # each subsection with under INSIDE_FRAC of its trace in the cells
     for i, f in enumerate(feats):
         tr = np.asarray(f['geometry']['coordinates'], float)
         tr = (tr[0] if tr.ndim == 3 else tr)[:, :2]
-        out_tr[i] = not reg.intersects(LineString(tr) if len(tr) > 1 else Point(tr[0]))
+        if len(tr) < 2 or not reg.intersects(LineString(tr)):
+            out_tr[i] = not reg.intersects(LineString(tr) if len(tr) > 1 else Point(tr[0]))
+            continue
+        kx = np.cos(np.radians(tr[:, 1].mean()))         # lengths in km-like units: longitude scaled at the trace's latitude
+        L = LineString(tr * [kx, 1.0])
+        inside = L.intersection(scale(reg_full, xfact=kx, yfact=1.0, origin=(0, 0))).length
+        out_tr[i] = not (L.length > 0 and inside >= INSIDE_FRAC * L.length * (1 - 1e-12))
     par = np.array([str(f['properties'].get('ParentName', i)) for i, f in enumerate(feats)])
     up, pi = np.unique(par, return_inverse=True)
     keep = np.array([any(u == k or u.startswith(k + ':') for k in KEEP) for u in up])
