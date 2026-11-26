@@ -30,7 +30,7 @@ Each subsection counts once in all: a cross-section crossing subsection i counts
 trace's extent in bearing: w_ki = the fraction of strip k's cross-sections that cross subsection i (its extent inside
 the strip over the strip's width), as the plate rate's v_ki below, so a fault counts once in a strip however many of its
 subsections the strip holds, and one with no extent across the plate motion (lying along a cross-section) not at all
-(--slip-sum-weights crossings, SLIP_SUM_WEIGHTS since 2026-11-26). Before (--slip-sum-weights extent, the command
+(--slip-sum-weights crossings, the notebook's always since 2026-11-26). Before (--slip-sum-weights extent, the command
 line's default, which older runs' commands repeat): w_ki = the fraction of the subsection's own extent inside the strip,
 so each subsection's weights added up to 1 and a fault with short subsections counted once per subsection a strip held
 (NZSHM22's subsection length goes with the down-dip width: Caswell High's 2.7 km subsections counted 3-10 times in an
@@ -97,7 +97,7 @@ POLE = (-61.04, 184.19, 1.08)          # Beavan et al. (2002): Pacific relative 
 END_NE = (174.4258, -41.67585)         # lon, lat: midway between the Needles Fault's NE end (174.4533 E, 41.6900 S) and
                                        # the Wairarapa: Needles SW end (174.3983 E, 41.6617 S), the Cook Strait step-over
 END_SW = (167.83, -44.53)              # lon, lat: the Alpine Fault goes offshore (the Puysegur subduction zone beyond)
-SLIP_SUM_WEIGHTS = 'extent'            # the command line's default (older runs' commands); the notebook's: 'crossings'
+SLIP_SUM_WEIGHTS = 'extent'            # the command line's default (older runs' commands); the notebook's, always: 'crossings'
 SLIP_SUM_L0 = 8.5                      # km: the summed slip rates' L0, the strips' width, so each strip's sum counts
                                        # as one extra observation (120 km: the target sums' decorrelation length between
                                        # the edges, about the span over its 5 Alpine-Wairau sections, 122 km)

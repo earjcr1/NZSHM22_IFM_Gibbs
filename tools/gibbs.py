@@ -5914,7 +5914,7 @@ def main():
                          'L0 (--slip-sum-l0; at the default, each strip one extra observation, 72 between the Alpine and '
                          'Cook Strait edges) (plate_rate.py). Recorded apart from chi2')
     ap.add_argument('--slip-sum-weights', default='extent', choices=['crossings', 'extent'],
-                    help='--slip-sum: each subsection\'s weight in a strip. crossings (SLIP_SUM_WEIGHTS, the notebook\'s since '
+                    help='--slip-sum: each subsection\'s weight in a strip. crossings (the notebook\'s, always, since '
                          '2026-11-26): the share of the strip\'s cross-sections crossing it, as --plate-rate weights them, so '
                          'a fault counts once however many of its subsections the strip holds; extent (the default, as '
                          'before): the fraction of the subsection\'s own extent inside the strip, which counts a fault with '

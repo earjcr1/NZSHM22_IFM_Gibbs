@@ -233,7 +233,7 @@ def main():
     soft_g = [k for k, v in g_soft.items() if v]
     dec = lambda t: f'{t:g} decade' + ('' if t == 1 else 's')
     l0 = cfg.get('slip_sum_l0', 8.5)
-    ssw = cfg.get('slip_sum_weights', 'extent')        # SLIP_SUM_WEIGHTS (2026-11-26): crossings, or each subsection's own extent
+    ssw = cfg.get('slip_sum_weights', 'extent')        # SLIP_SUM's strip weights: crossings since 2026-11-26, each subsection's own extent before
     dtm = cfg.get('down_the_middle')                   # the balance term: False, True or 'zero-model'
     floor = cfg.get('floor', -10)
     preset = cfg.get('preset', 'n/a')                  # a run before 2026-11-17: its preset
@@ -878,7 +878,7 @@ def main():
             'cross-section perpendicular to it, against the targets\u2019 sums (a soft term)' if ssum else 'not added']]
           + ([['SLIP_SUM_L0', f'{l0:g}', f'the summed slip rates\u2019 weight: each {l0:g} km of the plate boundary counts '
                'as one measurement']] if ssum else [])
-          + ([['SLIP_SUM_WEIGHTS', repr(ssw), 'each subsection\u2019s weight in a strip\u2019s sum: the share of the strip\u2019s '
+          + ([['(strip weights)', repr(ssw), 'each subsection\u2019s weight in a strip\u2019s sum: the share of the strip\u2019s '
                'cross-sections that cross it, so a fault counts once however many of its subsections the strip holds (as the '
                'plate rate counts it)' if ssw == 'crossings' else 'each subsection\u2019s weight in a strip\u2019s sum: the '
                'fraction of its own extent inside the strip (before 2026-11-26), which counts a fault with short subsections '
