@@ -159,6 +159,7 @@ def main():
     jmin = float(cfg.get('mmin') or 6.8)              # MMIN (2026-11-26): the smallest magnitude kept
     smrg = int(cfg.get('split_merge') or 0)          # SPLIT_MERGE (a notebook setting since 2026-11-26): split/merge moves
     eepr = bool(cfg.get('csep_region'))              # CSEP_REGION (2026-11-26): what lies entirely outside the region left out
+    tjmax = cfg.get('trace_jump_max')                # TRACE_JUMP_MAX (2026-11-26): km trace to trace, or None
     mfdgr = cfg.get('mfd_gr') or None                  # MFD_GR (2026-11-17): each bin's target PDF from (b, N) pairs
     if mfdgr:
         _g = str(mfdgr).split(',')
@@ -860,6 +861,10 @@ def main():
            '0); a fault partly outside, or linked to the region by a rupture, kept whole with all its ruptures, and the '
            'whole Alpine Fault'
            if eepr else 'every subsection and rupture of the rupture set, inside the CSEP region or not'],
+          ['TRACE_JUMP_MAX', 'None' if tjmax is None else f'{tjmax:g}',
+           'every rupture with no jump between faults over ' + f'{tjmax:g}' + ' km trace to trace (NZSHM22 limits jumps to 15 km '
+           'in 3D, between the faults\u2019 surfaces); the others left out (written as 0)' if tjmax is not None else
+           'every rupture of the rupture set, whatever its jumps between faults (NZSHM22\u2019s limit: 15 km in 3D)'],
           ['MMIN', f'{jmin:g}', f'the smallest magnitude kept: every rupture binned below it (or below its sections\u2019 '
            f'minimum magnitude, at least this) left out in cleaning' + (' (NZSHM22\u2019s 6.8)' if jmin == 6.8 else '')],
           ['JUNCTION_CUTS', f'{jcut:g}' if jcut else 'None',

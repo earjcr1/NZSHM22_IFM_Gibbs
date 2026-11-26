@@ -455,6 +455,10 @@ def main():
                     help='leave out the subsections and ruptures entirely outside the CSEP region (CSEP_REGION, '
                     'csep_region.py): the outside subsections\' slip-rate rows and the ruptures with no subsection inside; '
                     'a rupture partly outside stays, its magnitude and bin from its whole area; needs --from-rupture-set')
+    ap.add_argument('--trace-jump-max', type=float, default=None, metavar='KM',
+                    help='leave out every rupture with a jump between faults over KM km trace to trace (TRACE_JUMP_MAX, '
+                    'rupture_jumps.py; NZSHM22 limits jumps to 15 km in 3D, so faults dipping toward each other link with '
+                    'traces further apart); written as 0; needs --from-rupture-set')
     ap.add_argument('--keep-empty-rows', action='store_true',
                     help='keep all-zero rows (same posterior; N and a constant chi^2 change)')
     args = ap.parse_args()
@@ -614,8 +618,33 @@ def main():
         say('   left out: ' + (', '.join(f'{a_} {b_}' for a_, b_ in o_e['parents']) or 'none'))
         say(f'   kept though entirely outside, for their ruptures into the region: {len(o_e["linked"])} faults; partly '
             f'outside: {len(o_e["partly"])}')
+    if args.trace_jump_max is not None:                 # TRACE_JUMP_MAX (2026-11-26): jumps over it, trace to trace
+        if not args.from_rupture_set:
+            raise SystemExit('--trace-jump-max needs --from-rupture-set (the subsections\' traces and the ruptures\' sections)')
+        from rupture_jumps import max_jumps, report as jump_report
+        t_j = time.time()
+        mj_j = max_jumps(args.from_rupture_set)
+        if len(mj_j[0]) != A.shape[1]:
+            raise SystemExit(f'--trace-jump-max: the inputs have {A.shape[1]} ruptures and the rupture set {len(mj_j[0])}')
+        pm_j = os.path.join(args.from_rupture_set, 'properties.csv')
+        say(f'== jumps between faults, trace to trace (--trace-jump-max {args.trace_jump_max:g}, rupture_jumps.py; '
+            f'{time.time() - t_j:.0f}s): every rupture with a jump over {args.trace_jump_max:g} km left out (written as 0)')
+        bad_j = jump_report(args.from_rupture_set, args.trace_jump_max, say=say, jumps=mj_j,
+                            mags=np.loadtxt(pm_j, delimiter=',', skiprows=1)[:, 1] if os.path.exists(pm_j) else None)
+        new_j = np.setdiff1d(np.flatnonzero(bad_j), np.asarray(drop_c, int))
+        if len(drop_c):
+            say(f'   {int(bad_j.sum()) - len(new_j):,} of them already left out with the CSEP region')
+        drop_c = np.union1d(np.asarray(drop_c, int), np.flatnonzero(bad_j))
     G, d, keep_r, keep_c, info = clean(A, d_raw, args.huge, not args.keep_empty_rows, not args.keep_soft_penalties,
                                        drop_r, drop_c)
+    if args.trace_jump_max is not None and len(info['emptied']):   # TRACE_JUMP_MAX: rows whose every rupture is gone
+        lost_j = info['emptied'][d_raw[info['emptied']] != 0]
+        if len(lost_j):
+            import json as _json
+            _pn = [f_['properties']['ParentName'] for f_ in _json.load(open(os.path.join(args.from_rupture_set, 'fault_sections.geojson')))['features']]
+            say(f'   {len(lost_j)} data rows lost every rupture they had (the rest penalised, below the smallest magnitude): '
+                f'original rows {lost_j.tolist()[:20]}' + (' (subsections of ' + ', '.join(sorted({_pn[r_] for r_ in lost_j if r_ < len(_pn)})) + ')'
+                                                          if lost_j.max() < len(_pn) else '') + '; left out with their targets')
     if len(info['drop_emptied']):
         say(f'   {len(info["drop_emptied"])} rows had every entry on those ruptures (original rows '
             f'{info["drop_emptied"].tolist()[:20]}), so they go too')
@@ -936,6 +965,7 @@ def main():
                  sections_by_fault=True if par_s is not None else None,
                  slip_along='tapered' if W_taper is not None else None,
                  moment_constant=args.moment_constant, csep_region=True if args.csep_region else None,
+                 trace_jump_max=np.nan if args.trace_jump_max is None else args.trace_jump_max,
                  junction_alpha=jc_rec['alpha'] if jc_rec else None, junction_base=jc_rec['base_ruptures'] if jc_rec else None,
                  mmin=args.min_mag, bins_lowest=bins_lowest)
     say(f'   saved cleaned problem -> {args.out}   ({time.time() - t0:.1f}s)')

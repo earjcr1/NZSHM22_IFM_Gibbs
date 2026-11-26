@@ -79,6 +79,10 @@ def setup(g):
     jm = g.get('MMIN', 6.8)
     _check(num(jm) and 6.8 - 1e-9 <= jm <= 9 and abs(round((jm - 6.8) / 0.1) * 0.1 + 6.8 - jm) < 1e-9, 'MMIN', jm,
            'give the smallest magnitude kept, 6.8 (the lowest bin) or above, on the bins\' 0.1 steps')
+    tj = g.get('TRACE_JUMP_MAX')
+    _check(tj is None or (num(tj) and tj > 0), 'TRACE_JUMP_MAX', tj,
+           'give the largest jump between faults kept, in km trace to trace (15: NZSHM22\'s limit, which it applies in 3D), '
+           'or None for every rupture of the rupture set')
     _check(isinstance(g.get('CSEP_REGION', False), bool), 'CSEP_REGION', g.get('CSEP_REGION'),
            'use True (the subsections and ruptures entirely outside the CSEP region left out) or False')
     _check(isinstance(g['DATATYPES_EQUAL'], bool), 'DATATYPES_EQUAL', g['DATATYPES_EQUAL'],
@@ -155,7 +159,7 @@ def record_config(**more):
             mfd_gr=g['MFD_GR'] and g['MFD_GR_SPEC'], misfit_paleo=g['MISFIT_PALEO'], mfd_monotonic=g['MFD_MONOTONIC'],
             mfd_gr_tau=g['MFD_GR_TAU'] if g['MFD_GR'] else None, slip_along=g['SLIP_ALONG_RUPTURE'],
             moment_constant=g.get('MOMENT_CONSTANT', 9.05),
-            csep_region=g.get('CSEP_REGION', False),
+            csep_region=g.get('CSEP_REGION', False), trace_jump_max=g.get('TRACE_JUMP_MAX'),   # TRACE_JUMP_MAX (2026-11-26)
             junction_cuts=g.get('JUNCTION_CUTS'), mmin=g.get('MMIN', 6.8),   # CSEP_REGION (2026-11-26); off for notebooks from before it
             datatypes_equal=g['DATATYPES_EQUAL'],
             plate_rate=g['PLATE_RATE'] and g['SLIP_RATE_FACTOR'] or None, paleo_misfit=g['PALEO_MISFIT'],
@@ -309,7 +313,7 @@ def _cleaned_settings():
     p = load_problem('cru_clean.npz')
     return (p['slip_sections'], p['mfd_uncertainty'], p['cfm_sliprates'] is not None, p['slip_rate_factor'],
             p['slip_sd_multiplier'], tuple((p['cfm_sliprates'] or [])[5:7]), p['slip_along'], p['moment_constant'],
-            p['csep_region'], p['junction_alpha'], p['mmin'])
+            p['csep_region'], p['junction_alpha'], p['mmin'], p['trace_jump_max'])
 
 
 def junction_cuts():
@@ -370,6 +374,8 @@ def cleaning_args():
         a += ['--min-mag', str(g['MMIN'])]
     if g.get('CSEP_REGION', False):                   # CSEP_REGION (2026-11-26): what lies entirely outside the region left out
         a += ['--csep-region']
+    if g.get('TRACE_JUMP_MAX') is not None:           # TRACE_JUMP_MAX (2026-11-26): ruptures jumping further, trace to trace, left out
+        a += ['--trace-jump-max', str(g['TRACE_JUMP_MAX'])]
     a += ['--slip-rate-factor', str(g['SLIP_RATE_FACTOR']), '--rupture-set', g['RUPTURE_DIR']]   # on the CFM's split normals
     return a
 

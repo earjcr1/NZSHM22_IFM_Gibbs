@@ -532,6 +532,17 @@ check(re.findall(r'^CSEP_REGION = (\S+)', cells[0][1], re.M) == ['True'] and "'-
       "outside or linked to the region, and the Alpine Fault, kept whole (csep_region.py); recorded in the problem; run name _csep when on; in the summary's settings "
       "table (not the figures'); documented in REPORT.md and CLAUDE.md; run_quick_checks.sh pins it off")
 
+check(re.findall(r'^TRACE_JUMP_MAX = (\S+)', cells[0][1], re.M) == ['None'] and "'--trace-jump-max'" in STEPS
+      and "trace_jump_max=g.get('TRACE_JUMP_MAX')" in STEPS and '_jump{' in src['run_config.py']
+      and '\ndef max_jumps(' in open(f'{ROOT}/tools/rupture_jumps.py').read() and 'args.trace_jump_max' in src['preliminaries.py']
+      and "trace_jump_max=(float(z['trace_jump_max'])" in src['cru_common.py']
+      and "'TRACE_JUMP_MAX'" in open(f'{ROOT}/tools/make_summary_pdf.py').read() and 'TRACE_JUMP_MAX=None' in open(f'{ROOT}/tools/run_quick_checks.sh').read()
+      and 'TRACE_JUMP_MAX' in open(f'{DROOT}/docs/REPORT.md').read() and 'TRACE_JUMP_MAX' in open(f'{DROOT}/docs/CLAUDE.md').read(),
+      "notebook TRACE_JUMP_MAX = None (2026-11-26, the user's knob): with a number, cleaning leaves out every rupture with a "
+      "jump between faults over that many km trace to trace (rupture_jumps.py: where the section list changes parent fault, "
+      "the smallest trace distance between the two clusters' subsections; NZSHM22's 15 km is in 3D); recorded in the problem; "
+      "run name _jump<km> when set; in the summary's settings table; documented in REPORT.md and CLAUDE.md; run_quick_checks.sh pins it off")
+
 check(not re.search(r'^JUNCTION_CUTS = ', cells[0][1], re.M) and "'JUNCTION_CUTS')" in src['run_config.py'] and re.findall(r'^MMIN = (\S+)', cells[0][1], re.M) == ['6.8']
       and "'--min-mag'" in STEPS and 'args.min_mag' in src['preliminaries.py'] and '_mmin' in src['run_config.py'] and "'MMIN'" in open(f'{ROOT}/tools/make_summary_pdf.py').read()
       and '\ndef junction_cuts(' in STEPS and 'junction_cuts()' in STEPS and '_cuts' in src['run_config.py']
