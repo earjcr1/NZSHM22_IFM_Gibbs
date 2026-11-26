@@ -566,6 +566,14 @@ check("selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int
       "split/merge moves score the MFD term (--mfd-gr-tau, --mfd-step-sd; splitmerge_run's ST, 2026-11-26; an error before), "
       "with its exact test selftest_splitmerge('mfdterm')")
 
+check("sh('model_audit.py', '.')" in NBALL and all(f'def {m}(' in open(f'{ROOT}/tools/model_audit.py').read() for m in (
+          's1_cleaning', 's2_strips', 's3_parallel', 's4_crowding', 's5_targets', 'p1_concentration', 'p2_connections',
+          'p3_participation', 'p4_cumulant', 'p5_bvalues', 'p6_shares', 'p7_partners')),
+      "the structural audit (2026-11-27, the user's request; tools/model_audit.py, the notebook's last step after checkup): "
+      "the problem's structure (cleaning's edges, the strips, parallel strands, the rupture set's crowding, the targets "
+      "against NZSHM22's) and the solution against NZSHM22's (concentration, connections, participation, cumulant "
+      "magnitudes, b-values, where the rate sits, partners), reported and flagged, changing nothing")
+
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
 MODEL_SETTINGS = [
                   'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
