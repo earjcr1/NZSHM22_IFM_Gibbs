@@ -177,7 +177,8 @@ def make_objective(P, G, pal, mlog, mode, geo=None, b_s=0.5, b_m=1.0, b_p=1.0):
 def terms_key(a):
     """The sampler's other terms and constraints this fit was made with, as text (gibbs.py --init fitted compares it)."""
     return ';'.join([f'down_the_middle={a.down_the_middle or ""}',
-                     f'slip_sum={a.slip_sum_l0:g}' if a.slip_sum else 'slip_sum=',
+                     (f'slip_sum={a.slip_sum_l0:g}' + ('' if a.slip_sum_weights == 'extent' else f',{a.slip_sum_weights}'))
+                     if a.slip_sum else 'slip_sum=',
                      f'cross_sections={a.cross_sections}' if (a.slip_sum or a.plate_rate) else 'cross_sections=',
                      f'plate_rate={a.plate_rate or ""}',
                      f'mfd_monotonic={a.mfd_rise_sd:g}' if a.mfd_monotonic else 'mfd_monotonic=',
@@ -208,7 +209,8 @@ def sampler_terms(P, a):
         cs = cross_sections(rd, P, a.cross_sections, a.slip_block)
     if a.slip_sum:
         from plate_rate import slip_sum_rows
-        A_ss, b_ss = slip_sum_rows(rd, P, a.cross_sections, a.slip_block, l0_km=a.slip_sum_l0, cs=cs)[:2]
+        A_ss, b_ss = slip_sum_rows(rd, P, a.cross_sections, a.slip_block, l0_km=a.slip_sum_l0, cs=cs,
+                                   weights=a.slip_sum_weights)[:2]
         extra.append(('summed slip rates', sp_.csr_matrix(A_ss), np.asarray(b_ss, float)))
     if a.mfd_monotonic:
         from cru_common import mfd_monotonic
@@ -324,6 +326,8 @@ def main():
                     help='the balance term, as gibbs.py --down-the-middle: its rows counted in the misfit')
     ap.add_argument('--slip-sum', action='store_true', help='the summed slip rates, as gibbs.py --slip-sum (needs --rupture-set)')
     ap.add_argument('--slip-sum-l0', type=float, default=8.5, metavar='KM', help='as gibbs.py --slip-sum-l0 (default 8.5)')
+    ap.add_argument('--slip-sum-weights', default='extent', choices=['crossings', 'extent'],
+                    help='as gibbs.py --slip-sum-weights (default extent)')
     ap.add_argument('--cross-sections', default='all', choices=['all', 'between'], help='as gibbs.py --cross-sections')
     ap.add_argument('--plate-rate', default=None, metavar='HI or LO,HI', help='each strip\'s share of the plate rate within '
                     'these limits, as gibbs.py --plate-rate (needs --rupture-set)')

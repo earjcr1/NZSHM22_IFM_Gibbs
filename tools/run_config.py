@@ -136,5 +136,6 @@ def run_name(g, d):
                + (f"tmpl{S['CFM_TEMPLATE_RHO']:g}" + ('links' if S['CFM_RATE_LINKS'] else '')
                   if S['CFM_TEMPLATE_RHO'] is not None else '') if S['CFM_SLIPRATES'] else '')
             + (f"_srf{S['SLIP_RATE_FACTOR']:g}" if S['SLIP_RATE_FACTOR'] != 0.8 else '')
-            + (f"_slipsumproj{S['CROSS_SECTIONS']}_L0{S['SLIP_SUM_L0']:g}" if S['SLIP_SUM'] else '')
+            + (f"_slipsumproj{S['CROSS_SECTIONS']}_L0{S['SLIP_SUM_L0']:g}"
+               + ('_crossings' if S.get('SLIP_SUM_WEIGHTS', 'extent') == 'crossings' else '') if S['SLIP_SUM'] else '')
             + f"_{d['_T0']}")

@@ -1216,7 +1216,7 @@ FIGURE_SETTINGS = (('MISFIT_SLIP', 'misfit_slip'), ('MISFIT_MFD', 'misfit_mfd'),
                    ('CFM_TIMEFRAME', 'cfm_timeframe'),
                    ('CFM_TEMPLATE_RHO', 'cfm_template_rho'),
                    ('SLIP_RATE_FACTOR', 'slip_rate_factor'),
-                   ('SLIP_SUM', 'slip_sum'), ('SLIP_SUM_L0', 'slip_sum_l0'), ('CROSS_SECTIONS', 'cross_sections'), ('PLATE_RATE', 'plate_rate'),
+                   ('SLIP_SUM', 'slip_sum'), ('SLIP_SUM_L0', 'slip_sum_l0'), ('SLIP_SUM_WEIGHTS', 'slip_sum_weights'), ('CROSS_SECTIONS', 'cross_sections'), ('PLATE_RATE', 'plate_rate'),
                    ('RUN_MINUTES', 'run_minutes'), ('FLOOR', 'floor'))   # the notebook's settings from MISFIT_SLIP to FLOOR, every
                                                                 # one in every figure's table, whatever its value
 SETTINGS_PER_LINE = 6                                          # the table's columns per line: 'model' and these 17 in 3 lines
@@ -1281,6 +1281,8 @@ def run_settings(config, problem):
         cfg['mfd_gr_tau'] = None                                                     # a run from before it scored the bins one by one
     if 'slip_along' not in cfg and ('preset' in cfg or 'run_minutes' in cfg):      # SLIP_ALONG_RUPTURE (2026-11-17): before it, always the inputs' uniform
         cfg['slip_along'] = 'uniform'
+    if 'slip_sum_weights' not in cfg and ('preset' in cfg or 'run_minutes' in cfg):   # SLIP_SUM_WEIGHTS (2026-11-26): before it,
+        cfg['slip_sum_weights'] = 'extent'                                             # each subsection by its own extent
     if cfg.get('rupture_set') not in (None, 'auto'):     # a folder: its name, shortened
         name = os.path.basename(str(cfg['rupture_set']).rstrip('/'))
         cfg['rupture_set'] = name if len(name) <= 20 else name[:19] + '…'

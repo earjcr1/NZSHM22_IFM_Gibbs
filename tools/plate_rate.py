@@ -27,9 +27,15 @@ Pacific side relative to the one on its Australian side (as for the plate rate b
 direction of plate motion, so mm/yr along it. The projection is signed: a fault slipping against the plate motion
 subtracts, and one whose slip is across it (a normal fault striking along it, a thrust striking across it) adds little.
 Each subsection counts once in all: a cross-section crossing subsection i counts it with weight 1 / e_i, e_i its
-trace's extent in bearing, so that over all the cross-sections each subsection's weights add up to 1 (in strip k,
-w_ki = the fraction of its extent inside the strip; a subsection with no extent across the plate motion counts wholly
-in its midpoint's strip). Integrated over the cross-sections, the term is
+trace's extent in bearing: w_ki = the fraction of strip k's cross-sections that cross subsection i (its extent inside
+the strip over the strip's width), as the plate rate's v_ki below, so a fault counts once in a strip however many of its
+subsections the strip holds, and one with no extent across the plate motion (lying along a cross-section) not at all
+(--slip-sum-weights crossings, SLIP_SUM_WEIGHTS since 2026-11-26). Before (--slip-sum-weights extent, the command
+line's default, which older runs' commands repeat): w_ki = the fraction of the subsection's own extent inside the strip,
+so each subsection's weights added up to 1 and a fault with short subsections counted once per subsection a strip held
+(NZSHM22's subsection length goes with the down-dip width: Caswell High's 2.7 km subsections counted 3-10 times in an
+8.5 km strip where a cross-section crosses the fault 1-3 times); the two agree for subsections about a strip's width
+long. Integrated over the cross-sections, the term is
 
     (1 / L0) x integral over s of ((model sum - target sum) / sigma(s))^2 ds
 
@@ -91,6 +97,7 @@ POLE = (-61.04, 184.19, 1.08)          # Beavan et al. (2002): Pacific relative 
 END_NE = (174.4258, -41.67585)         # lon, lat: midway between the Needles Fault's NE end (174.4533 E, 41.6900 S) and
                                        # the Wairarapa: Needles SW end (174.3983 E, 41.6617 S), the Cook Strait step-over
 END_SW = (167.83, -44.53)              # lon, lat: the Alpine Fault goes offshore (the Puysegur subduction zone beyond)
+SLIP_SUM_WEIGHTS = 'extent'            # the command line's default (older runs' commands); the notebook's: 'crossings'
 SLIP_SUM_L0 = 8.5                      # km: the summed slip rates' L0, the strips' width, so each strip's sum counts
                                        # as one extra observation (120 km: the target sums' decorrelation length between
                                        # the edges, about the span over its 5 Alpine-Wairau sections, 122 km)
@@ -350,24 +357,31 @@ def _strip_lonlat(W, feats, idx):
 
 
 def slip_sum_rows(rupture_dir, P, region='all', slip_block='S', pole=POLE, ends=(END_NE, END_SW),
-                  l0_km=SLIP_SUM_L0, S=None, cs=None):
+                  l0_km=SLIP_SUM_L0, S=None, cs=None, weights=SLIP_SUM_WEIGHTS):
     """The summed slip rates' rows (gibbs.py --slip-sum), in the likelihood beside the data: (A, b, info), A (strips x
     the cleaned problem's ruptures) and b such that the term is ||A m - b||^2 / P['sigma']^2, each strip's
     (width / L0) x ((sum_i w_ki c_i (model_i - target_i)) / sigma_k)^2 (see the module's description). region 'all': strips
     over all of New Zealand; 'between': only the strips between the edges (a subsection across an edge counts by the
-    fraction of its extent inside); l0_km: L0, km; cs: cross_sections()'s strips, if already made (for region)."""
+    fraction of its extent inside); l0_km: L0, km; cs: cross_sections()'s strips, if already made (for region);
+    weights: 'crossings' (each subsection's extent inside a strip over the strip's width, as the plate rate's) or
+    'extent' (over the subsection's own extent; before 2026-11-26) (see the module's description)."""
+    if weights not in ('crossings', 'extent'):
+        raise ValueError(f'weights {weights!r}: use crossings or extent')
     if cs is None:
         cs = cross_sections(rupture_dir, P, region, slip_block, pole, ends, S)
     feats, S, sec, sig_i, tgt_i, segs, umid = (cs[k] for k in ('feats', 'S', 'sec', 'sig_i', 'tgt_i', 'segs', 'umid'))
     N, edges, kidx, span_km = cs['N'], cs['edges'], cs['k'], cs['span_km']
     W = np.zeros((len(edges) - 1, len(sec)))
+    width_u = np.diff(np.asarray(edges, float))
     for j, (a, b) in enumerate(segs):
         e = (b - a).sum()
-        if e > 1e-12:                                        # the fraction of the subsection's extent in each strip
+        if weights == 'crossings':                           # the share of each strip's cross-sections crossing it
+            W[:, j] = _overlap((a, b), edges) / width_u
+        elif e > 1e-12:                                      # the fraction of the subsection's extent in each strip
             W[:, j] = _overlap((a, b), edges) / e
         elif edges[0] <= umid[j] < edges[-1]:                # no extent across the plate motion: its midpoint's strip
             W[int(np.searchsorted(edges, umid[j], side='right')) - 1, j] = 1.0
-    if cs['region'] == 'all' and not np.allclose(W.sum(0), 1.0, atol=1e-9):
+    if weights == 'extent' and cs['region'] == 'all' and not np.allclose(W.sum(0), 1.0, atol=1e-9):
         raise ValueError('the strips do not cover every subsection once')        # cannot happen: a check
     W, kidx = W[cs['keep']], kidx[cs['keep']]
     Wc = W * cs['proj'][None, :]                             # w_ki c_i: along the plate motion
@@ -388,7 +402,7 @@ def slip_sum_rows(rupture_dir, P, region='all', slip_block='S', pole=POLE, ends=
     A = sp.csr_matrix(sp.diags(c) @ sp.csr_matrix(Wc) @ Sk)
     A.eliminate_zeros()
     lon, lat = _strip_lonlat(W, feats, sec)
-    info = dict(N=N, k=kidx, W=W, sec=sec, target=T, sigma=sig_k, scale=c, weight=wt,
+    info = dict(N=N, k=kidx, W=W, sec=sec, target=T, sigma=sig_k, scale=c, weight=wt, weights=weights,
                 width_km=span_km / N, L0_km=L0_km, span_km=span_km,
                 mean_length_km=float(cs['length'].mean()),
                 region=cs['region'], ends=cs['ends'], pole=cs['pole'], lon=lon, lat=lat, subsections=W.sum(1),
@@ -446,8 +460,11 @@ def describe_slip_sum(info, nnz=None):
     return (f'{where}, {info["width_km"]:.1f} km wide (the subsections\' mean trace length, {info["mean_length_km"]:.1f} km); '
             + f'L0 = {info["L0_km"]:g} km, so the term counts as {info["span_km"] / info["L0_km"]:.1f} measurements over the '
             f'{info["span_km"]:.0f} km between the edges'
-            + f', each strip weighted {info["weight"]:.4f}; {int(round(info["subsections"].sum()))} '
-            f'subsections in {info["n_parents"]} sections' + (f'; {nnz:,} nonzeros' if nnz is not None else ''))
+            + f', each strip weighted {info["weight"]:.4f}; '
+            + ('each subsection by the share of the strip\'s cross-sections crossing it (a fault once however many of its '
+               'subsections the strip holds)' if info.get('weights') == 'crossings' else
+               'each subsection by the fraction of its own extent inside the strip')
+            + f'; {info["n_parents"]} sections' + (f'; {nnz:,} nonzeros' if nnz is not None else ''))
 
 
 def describe_plate(info):
@@ -483,6 +500,8 @@ def main():
     ap.add_argument('--limits', default=None, help='HI or LO,HI: the limits gibbs.py --plate-rate kept (counted against)')
     ap.add_argument('--slip-sum-l0', type=float, default=SLIP_SUM_L0, metavar='KM',
                     help=f'the summed slip rates\' L0 in km (as gibbs.py --slip-sum-l0; default {SLIP_SUM_L0:g})')
+    ap.add_argument('--slip-sum-weights', default=SLIP_SUM_WEIGHTS, choices=['crossings', 'extent'],
+                    help='as gibbs.py --slip-sum-weights')
     ap.add_argument('--slip-block', default='S')
     ap.add_argument('--out', default=None, help='report file (default: plate_rate.txt in --run, or beside --problem)')
     a = ap.parse_args()
@@ -568,7 +587,8 @@ def main():
     print(f'   strip by strip: {csv}')
 
     # the summed slip rates' term
-    As, bs, sinfo = slip_sum_rows(rd, P, a.cross_sections, a.slip_block, l0_km=a.slip_sum_l0, cs=cs)
+    As, bs, sinfo = slip_sum_rows(rd, P, a.cross_sections, a.slip_block, l0_km=a.slip_sum_l0, cs=cs,
+                                  weights=a.slip_sum_weights)
     sg = float(P['sigma'])
     k, N = sinfo['k'], sinfo['N']
     parts = _parts(k, N)

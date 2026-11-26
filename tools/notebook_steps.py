@@ -47,6 +47,9 @@ def setup(g):
                'DISPERSED_STARTS'):
         _check(isinstance(g[n_], bool), n_, g[n_], 'use True or False')
     _check(num(g['SLIP_SUM_L0']) and g['SLIP_SUM_L0'] > 0, 'SLIP_SUM_L0', g['SLIP_SUM_L0'], 'give a length in km above 0')
+    g.setdefault('SLIP_SUM_WEIGHTS', 'extent')            # a notebook from before 2026-11-26: as it ran then
+    _check(g['SLIP_SUM_WEIGHTS'] in ('crossings', 'extent'), 'SLIP_SUM_WEIGHTS', g['SLIP_SUM_WEIGHTS'],
+           "use 'crossings' (a fault once per strip, as the plate rate counts it) or 'extent' (each subsection by its own extent, before 2026-11-26)")
     _check(num(g['SLIP_RATE_FACTOR']) and g['SLIP_RATE_FACTOR'] > 0, 'SLIP_RATE_FACTOR', g['SLIP_RATE_FACTOR'],
            'the fraction of the slip rates the ruptures take up, above 0 (0.8: the inputs\' own)')
     seed = g['SEED']
@@ -164,7 +167,7 @@ def record_config(**more):
             cfm_timeframe_shape='fit' if g['CFM_TIMEFRAME'] and g['CFM_SLIPRATES'] else None,
             cfm_template_rho=g['CFM_TEMPLATE_RHO'], cfm_rate_links=g['CFM_RATE_LINKS'] and g['CFM_TEMPLATE_RHO'] is not None,
             slip_rate_factor=g['SLIP_RATE_FACTOR'], slip_sd_multiplier=1, cross_sections=g['CROSS_SECTIONS'],
-            slip_sum=g['SLIP_SUM'], slip_sum_l0=g['SLIP_SUM_L0'], plate_rate_strips='all', rupture_set=g['RUPTURE_SET'], rupture_dir=g['RUPTURE_DIR'],
+            slip_sum=g['SLIP_SUM'], slip_sum_l0=g['SLIP_SUM_L0'], slip_sum_weights=g['SLIP_SUM_WEIGHTS'], plate_rate_strips='all', rupture_set=g['RUPTURE_SET'], rupture_dir=g['RUPTURE_DIR'],
             reference=(reference_solutions()[0] or [(None, None)])[0][0],
             references=[f for f, _ in reference_solutions()[0]], slip_block=g['SLIP_BLOCK'], bin_block=g['BIN_BLOCK'],
             threads=g['THREADS'], log_file=g['LOG_FILE'], started=time.strftime('%Y-%m-%d %H:%M'))
@@ -451,7 +454,7 @@ def _terms(gibbs=False):
     if g['PLATE_RATE']:
         a += ['--plate-rate', g['PLATE_LIMITS']]
     if g['SLIP_SUM']:
-        a += ['--slip-sum', '--slip-sum-l0', g['SLIP_SUM_L0']]
+        a += ['--slip-sum', '--slip-sum-l0', g['SLIP_SUM_L0'], '--slip-sum-weights', g['SLIP_SUM_WEIGHTS']]
     if g['SLIP_SUM'] or g['PLATE_RATE']:
         a += ['--cross-sections', g['CROSS_SECTIONS']]
     if g['PALEO_MISFIT'] != 'gaussian' or g['SLIP_SUM'] or g['PLATE_RATE']:

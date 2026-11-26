@@ -262,7 +262,7 @@ check(re.findall(r'^SLIP_SUM = (\S+)', cells[0][1], re.M) == ['True'] and 'slip_
       and "Wc = W * cs['proj'][None, :]" in src['plate_rate.py']
       and argdefault(trees['gibbs.py'], '--slip-sum-l0') == 8.5
       and re.findall(r'^SLIP_SUM_L0 = (\S+)', cells[0][1], re.M) == ['100'] and 'slip_sum_l0' in _cfg_keys
-      and any("a += ['--slip-sum', '--slip-sum-l0', g['SLIP_SUM_L0']]" in c for c in [NBALL])
+      and any("a += ['--slip-sum', '--slip-sum-l0', g['SLIP_SUM_L0'], '--slip-sum-weights', g['SLIP_SUM_WEIGHTS']]" in c for c in [NBALL])
       and any("'--cross-sections', CROSS_SECTIONS, '--slip-sum-l0', SLIP_SUM_L0" in c for c in [NBALL]),
       'notebook SLIP_SUM = True (on by default since 2026-11-09; off 2026-11-05 to 11-09) and SLIP_SUM_L0 = 100 (km; 8.5, the '
       'strips\' width, gibbs.py\'s and plate_rate.py\'s default), recorded and passed to gibbs.py --slip-sum with the rupture set (rows from plate_rate.py: each '
@@ -546,10 +546,23 @@ check(not re.search(r'^JUNCTION_CUTS = ', cells[0][1], re.M) and "'JUNCTION_CUTS
       "already in it; through-going ruptures kept; the sections' minimum magnitudes and the reference solutions over the "
       "original ruptures (junction_cuts.json); run name _cuts<alpha>; summary row; run_quick_checks pins it None")
 
+check(re.findall(r'^SLIP_SUM_WEIGHTS = (\S+)', cells[0][1], re.M) == ["'crossings'"]
+      and "weights=SLIP_SUM_WEIGHTS):" in src['plate_rate.py'] and "SLIP_SUM_WEIGHTS = 'extent' " in src['plate_rate.py']
+      and "W[:, j] = _overlap((a, b), edges) / width_u" in src['plate_rate.py']
+      and argdefault(trees['gibbs.py'], '--slip-sum-weights') == 'extent' and argdefault(trees['best_fit_as_fitted.py'], '--slip-sum-weights') == 'extent'
+      and src['gibbs.py'].count('weights=a.slip_sum_weights') == 1 and src['best_fit_as_fitted.py'].count('weights=a.slip_sum_weights') == 1
+      and src['plate_rate.py'].count('weights=a.slip_sum_weights') == 1
+      and "'--slip-sum-weights', g['SLIP_SUM_WEIGHTS']" in STEPS and "'--slip-sum-weights', SLIP_SUM_WEIGHTS" in NBALL
+      and "'slip_sum_weights': 'extent'" in src['run_plan.py'] and "cfg['slip_sum_weights'] = 'extent'" in src['cru_common.py'],
+      "notebook SLIP_SUM_WEIGHTS = 'crossings' (2026-11-26, the user's choice; branch slipsum-crossings): SLIP_SUM's strip weights "
+      "the share of a strip's cross-sections crossing each subsection (overlap / strip width, as PLATE_RATE's v_ki), so a fault "
+      "counts once per strip; 'extent' (each subsection's own extent's fraction, before) the command lines' default, so older "
+      "runs' commands repeat; runs from before it read as 'extent' (cru_common, run_plan); run name _crossings; summary row")
+
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
 MODEL_SETTINGS = [
                   'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
-                  'SLIP_RATE_FACTOR', 'SLIP_SUM', 'SLIP_SUM_L0', 'CROSS_SECTIONS', 'PLATE_RATE', 'RUN_MINUTES', 'FLOOR']
+                  'SLIP_RATE_FACTOR', 'SLIP_SUM', 'SLIP_SUM_L0', 'SLIP_SUM_WEIGHTS', 'CROSS_SECTIONS', 'PLATE_RATE', 'RUN_MINUTES', 'FLOOR']
 _rc = src['run_config.py']
 check('setup(globals())' in cells[0][1] and 'g.update(derived_settings(g))' in STEPS
       and cells[0][1].index('setup(globals())') > cells[0][1].index('SEED = ')
@@ -584,7 +597,7 @@ for s_ in MODEL_SETTINGS:
 check(not _gaps, f'the {len(MODEL_SETTINGS)} model settings are each defined, recorded, in FIGURE_SETTINGS, in RUN_NAME, in the '
       'summary PDF and documented (the configuration cell\'s comment, REPORT.md, CLAUDE.md)' + (': ' + '; '.join(_gaps) if _gaps else ''))
 _pin = re.search(r'PIN=\((.*?)\)\s+#', open(f'{ROOT}/tools/run_quick_checks.sh').read(), re.S).group(1)
-_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'MMIN', 'SLIP_SUM',
+_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'MMIN', 'SLIP_SUM', 'SLIP_SUM_WEIGHTS',
                             'DOWN_THE_MIDDLE', 'FLOOR', 'RUN_PLAN', 'TARGETS')
              if f'{s_}=' not in _pin]
 check(not _unpinned, 'run_quick_checks.sh pins every setting its reference values depend on'

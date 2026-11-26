@@ -5867,6 +5867,12 @@ def main():
                          'subsection counting once in all; on the --cross-sections strips, each weighted its width over '
                          'L0 (--slip-sum-l0; at the default, each strip one extra observation, 72 between the Alpine and '
                          'Cook Strait edges) (plate_rate.py). Recorded apart from chi2')
+    ap.add_argument('--slip-sum-weights', default='extent', choices=['crossings', 'extent'],
+                    help='--slip-sum: each subsection\'s weight in a strip. crossings (SLIP_SUM_WEIGHTS, the notebook\'s since '
+                         '2026-11-26): the share of the strip\'s cross-sections crossing it, as --plate-rate weights them, so '
+                         'a fault counts once however many of its subsections the strip holds; extent (the default, as '
+                         'before): the fraction of the subsection\'s own extent inside the strip, which counts a fault with '
+                         'short subsections once per subsection (plate_rate.py)')
     ap.add_argument('--slip-sum-l0', type=float, default=8.5, metavar='KM',
                     help='--slip-sum: L0 in km (default 8.5, the strips\' width, so each strip\'s sum counts as one extra '
                          'observation; 120 is the target sums\' decorrelation length along the plate motion between the '
@@ -6032,7 +6038,8 @@ def main():
     if a.slip_sum:
         from plate_rate import describe_slip_sum, slip_sum_rows
         try:
-            A_ss, b_ss, ss_info = slip_sum_rows(rd, P, a.cross_sections, a.slip_block, l0_km=a.slip_sum_l0, cs=cs)
+            A_ss, b_ss, ss_info = slip_sum_rows(rd, P, a.cross_sections, a.slip_block, l0_km=a.slip_sum_l0, cs=cs,
+                                                weights=a.slip_sum_weights)
         except (OSError, ValueError) as e:
             raise SystemExit(f'--slip-sum: {e}')
         n_bal = G_fit.shape[0]
