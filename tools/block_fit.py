@@ -33,7 +33,7 @@ import tempfile
 
 import numpy as np
 
-from cru_common import (block_labels, block_measurements, ess, gr_joint_misfit, load_problem, slip_geo_rows, slip_pdf_tables,
+from cru_common import (block_labels, block_measurements, ess, gr_joint_misfit, gr_tau, gr_tau_label, load_problem, slip_geo_rows, slip_pdf_tables,
                         split_rhat, split_terms, split_weights, report_to)
 
 
@@ -84,7 +84,7 @@ def block_stats(P, runs, first=('S', 'MFD')):
         joint_ = 'mfd_gr_b' in z.files                                 # MFD_GR_TAU: the bins about each draw's G-R curve, as
         if joint_:                                                    # recorded (S, mfd_misfit), not by their own PDFs
             nb_ = int(z['burn']) // int(z['thin'])
-            JNT = JNT or dict(tau=float(z['mfd_gr_tau']), b=[], level=[], S={})
+            JNT = JNT or dict(tau=gr_tau(z), b=[], level=[], S={})
             JNT['b'].append(z['mfd_gr_b'][:, nb_:].ravel())
             JNT['level'].append(z['mfd_gr_level'][:, nb_:].ravel())
             JNT['S'] = z['mfd_misfit'][:, nb_:nb_ + y.shape[1]]
@@ -184,7 +184,7 @@ def block_stats(P, runs, first=('S', 'MFD')):
     tot['fitted'] = [w_ for w_, on_ in ((f'the slip rates {wt_(GEO[0])}, with the same sds' if GEO else '', GEO),
                                         (f'the MFD bins {wt_(B_M)}', LOG),
                                         ('the MFD bins by -2 ln of their own PDFs in log rate (MFD_GR)', MPDF),
-                                        (f'the MFD bins about each draw\'s G-R curve (MFD_GR_TAU {JNT["tau"]:g})' if JNT else '', JNT),
+                                        (f'the MFD bins about each draw\'s G-R curve (MFD_GR_TAU {gr_tau_label(JNT["tau"])})' if JNT else '', JNT),
                                         ('the paleo sites by -2 ln of their recurrence-interval PDFs' + ('' if B_P >= 1 else
                                          f', weighted {B_P:g}, with the Gaussian\'s {1 - B_P:g}'),
                                          any(v_[3] != 'log' or not MPDF for v_ in PAL.values()) and len(PAL) > 0)) if on_]
@@ -242,7 +242,7 @@ def mfd_note(P, stats, bins_block='MFD'):
         return None
     s = stats[bins_block]
     if 'joint_tau' in s:                                              # MFD_GR_TAU: the bins' own PDFs and widths don't enter
-        return (f"MFD bins: scored jointly about each draw's G-R curve, tolerance MFD_GR_TAU {s['joint_tau']:g} decades "
+        return (f"MFD bins: scored jointly about each draw's G-R curve, tolerance MFD_GR_TAU {gr_tau_label(s['joint_tau'])} "
                 f"({len(np.flatnonzero(np.asarray(P['block']) == P['block_names'].index(bins_block)))} bins); "
                 f"the mean model's misfit is about the posterior-mean curve")
     rows = np.flatnonzero(np.asarray(P['block']) == P['block_names'].index(bins_block))

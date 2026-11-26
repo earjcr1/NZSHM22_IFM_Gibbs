@@ -743,11 +743,31 @@ def gr_curves(P, rows, b, level):
     return R[None, :] * np.exp((level - np.log(m_c))[:, None] + shb)
 
 
-def gr_joint_misfit(P, rows, y, b, level, tau_dec):
+def gr_tau(z):
+    """MFD_GR_TAU as a run recorded it (an npz, or a dict): dict(tau, step, mean, per), the tolerance as given, per step
+    and for the mean level, in decades, and its units ('unit': per sqrt(unit M), since 2026-11-26; 'step': before, when
+    step = mean = tau). None without it."""
+    if 'mfd_gr_tau' not in getattr(z, 'files', z):
+        return None
+    t = float(z['mfd_gr_tau'])
+    if 'mfd_gr_tau_step' in getattr(z, 'files', z):
+        return dict(tau=t, step=float(z['mfd_gr_tau_step']), mean=float(z['mfd_gr_tau_mean']), per=str(z['mfd_gr_tau_per']))
+    return dict(tau=t, step=t, mean=t, per='step')
+
+
+def gr_tau_label(td):
+    """MFD_GR_TAU's value with its units, for figures and reports."""
+    return f"{td['tau']:g} decades per sqrt(unit M)" if td['per'] == 'unit' else f"{td['tau']:g} decades a step"
+
+
+def gr_joint_misfit(P, rows, y, b, level, tau_dec, tau_mean=None):
     """MFD_GR_TAU: S, the bins' misfit about each draw's G-R curve as gibbs.py scores it (mjoint_value, without
     DATATYPES_EQUAL's weight): rho = ln y_j - ln curve_j(b, level) (y each bin row's prediction in its row's units, as the
-    problem gives them), S = sum_p (rho_a+1 - rho_a)^2 / tau^2 + (mean rho)^2 / tau^2, tau = tau_dec ln 10. y: (..., bins);
-    b, level: broadcast against y's leading shape. Contiguous bins assumed, as gibbs.py requires."""
+    problem gives them), S = sum_p (rho_a+1 - rho_a)^2 / tau_s^2 + (mean rho)^2 / tau_m^2, tau_s = tau_dec ln 10 (the
+    tolerance a step), tau_m = tau_mean ln 10 (the mean level's; tau_dec if None). tau_dec may be gr_tau's dict. y:
+    (..., bins); b, level: broadcast against y's leading shape. Contiguous bins assumed, as gibbs.py requires."""
+    if isinstance(tau_dec, dict):
+        tau_dec, tau_mean = tau_dec['step'], tau_dec['mean']
     G = P['G'].tocsr()
     coef = np.array([G.data[G.indptr[j]] for j in rows])
     y = np.asarray(y, float)
@@ -756,12 +776,14 @@ def gr_joint_misfit(P, rows, y, b, level, tau_dec):
     with np.errstate(divide='ignore', invalid='ignore'):
         rho = np.log(y / coef) - np.log(cur)            # a bin row's prediction over its coefficient: the bin's total rate
     tau = float(tau_dec) * np.log(10.0)
-    return (np.sum(np.diff(rho, axis=-1) ** 2, axis=-1) + rho.mean(-1) ** 2) / tau ** 2
+    tau_m = float(tau_dec if tau_mean is None else tau_mean) * np.log(10.0)
+    return np.sum(np.diff(rho, axis=-1) ** 2, axis=-1) / tau ** 2 + rho.mean(-1) ** 2 / tau_m ** 2
 
 
 def gr_run_draws(folder):
     """MFD_GR_TAU: the post-burn draws of the G-R curve's b and level (ln(s m)) over a result set's runs (the *_rep*.npz
-    beside the rate vectors that recorded them), as flat arrays, and the run's tau; (None, None, None) without."""
+    beside the rate vectors that recorded them), as flat arrays, and the run's tau (gr_tau's dict); (None, None, None)
+    without."""
     import glob as _glob
     bs, ls, tau = [], [], None
     for f in sorted(_glob.glob(os.path.join(folder, '*_rep*.npz'))):
@@ -773,7 +795,7 @@ def gr_run_draws(folder):
             nb = int(z['burn']) // int(z['thin'])
             bs.append(z['mfd_gr_b'][:, nb:].ravel())
             ls.append(z['mfd_gr_level'][:, nb:].ravel())
-            tau = float(z['mfd_gr_tau']) if 'mfd_gr_tau' in z.files else tau
+            tau = gr_tau(z) or tau
     return (np.concatenate(bs), np.concatenate(ls), tau) if bs else (None, None, None)
 
 

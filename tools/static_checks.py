@@ -546,6 +546,23 @@ check(not re.search(r'^JUNCTION_CUTS = ', cells[0][1], re.M) and "'JUNCTION_CUTS
       "already in it; through-going ruptures kept; the sections' minimum magnitudes and the reference solutions over the "
       "original ruptures (junction_cuts.json); run name _cuts<alpha>; summary row; run_quick_checks pins it None")
 
+check(re.findall(r'^DATATYPES_EQUAL = (\S+)', cells[0][1], re.M) == ["'learned'"] and re.findall(r'^MFD_GR_TAU = (\S+)', cells[0][1], re.M) == ['0.08']
+      and 'static __thread double SPT_W' in src['gibbs.py'] and 'void sp_weight(double w)' in src['gibbs.py']
+      and '\ndef vc_build(' in src['gibbs.py'] and '\ndef vc_apply(' in src['gibbs.py'] and '\ndef vc_spec(' in src['gibbs.py']
+      and src['gibbs.py'].count('_tls_set(lib, T') >= 6 and src['gibbs.py'].count('ok &= selftest_learned()') == 1
+      and "choices=['equal', 'learned']" in src['gibbs.py'] and "'--mfd-gr-tau-per'" in src['gibbs.py'] and "'--mfd-gr-tau-per'" in src['dispersed_starts.py']
+      and '\ndef gr_tau(' in src['cru_common.py'] and "'_dtlearned'" in src['run_config.py'] and "mfd_gr_tau_per=" in STEPS
+      and "'group_w' in z" in src['check_convergence.py'] and 'learned group weights' in open(f'{ROOT}/tools/make_summary_pdf.py').read()
+      and "selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int64_t *SBST, const stctx *ST)' in src['gibbs.py']
+      and "DATATYPES_EQUAL = 'learned'" in open(f'{DROOT}/docs/REPORT.md').read(),
+      "notebook DATATYPES_EQUAL = 'learned' and MFD_GR_TAU = 0.08 (2026-11-26, the user's choices; branch var-components): "
+      "each chain draws each data group's weight (Jeffreys' prior, Gamma(E/2, rate m/2) at every recorded draw; vc_build/"
+      "vc_apply: per-chain copies of the split weights, curve tables, bounds and the MFD term, the slip tables through the "
+      "kernel's thread-local sp_weight; one chain a kernel call; exact self-test selftest_learned); 'fixed' the old equal "
+      "weights; MFD_GR_TAU per sqrt(unit M) (gibbs.py and dispersed_starts.py --mfd-gr-tau-per, cru_common.gr_tau reads old "
+      "runs as per step); run name _dtlearned; R-hat and effective draws of the weights in the verdict; summary paragraph; "
+      "split/merge moves with the MFD term (splitmerge_run's ST, exact test selftest_splitmerge('mfdterm'))")
+
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
 MODEL_SETTINGS = [
                   'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',

@@ -124,8 +124,13 @@ typedef struct { int pk; double m0, mu, inv2s2, zmin, zmax, zlo, zhi, k, ku, lp0
    it. Each table is quasiconvex in the residual (falling, then rising: a unimodal density's -2 ln p, its slopes limited
    so the interpolant is monotone on each side; cru_common.slip_pdf_tables checks it). Set by sp_tables before each
    kernel call; read-only during it. */
-static const double *SPT_E0 = NULL, *SPT_IH = NULL, *SPT_H = NULL, *SPT_FD = NULL;
-static const int64_t *SPT_OFF = NULL;
+static __thread const double *SPT_E0 = NULL, *SPT_IH = NULL, *SPT_H = NULL, *SPT_FD = NULL;
+static __thread const int64_t *SPT_OFF = NULL;
+/* SPT_W (since 2026-11-26, DATATYPES_EQUAL 'learned'): the slip group's weight, multiplying every table's value and slope,
+   so each chain's own weight tempers the shared tables. Thread-local, as the tables' pointers and the bounds' are: each
+   thread sets them (sp_tables, sp_bounds, sp_weight) for the chain it runs, before its kernel call. */
+static __thread double SPT_W = 1.0;
+void sp_weight(double w) { SPT_W = w; }
 /* FD: each point's value and slope times the step, interleaved (F_k, h D_k), so a lookup reads one stretch of memory;
    H: each table's step (no division per lookup) */
 void sp_tables(const double *e0, const double *ih, const double *hh, const int64_t *off, const double *fd) {
@@ -147,14 +152,14 @@ static inline double spt_f(int64_t t, double e) {
     const int64_t o = SPT_OFF[t], ng = SPT_OFF[t + 1] - o;
     const double *P = SPT_FD + 2 * o, e0 = SPT_E0[t];
     const double x = (e - e0) * SPT_IH[t];
-    if (!(x > 0.0)) return P[0] + P[1] * x;                       /* continued linearly: F_0 + D_0 (e - e0) */
+    if (!(x > 0.0)) return SPT_W * (P[0] + P[1] * x);             /* continued linearly: F_0 + D_0 (e - e0) */
     const double xe = (double)(ng - 1);
-    if (x >= xe) return P[2 * ng - 2] + P[2 * ng - 1] * (x - xe);
+    if (x >= xe) return SPT_W * (P[2 * ng - 2] + P[2 * ng - 1] * (x - xe));
     const int64_t k = (int64_t)x;
     const double *q = P + 2 * k;
     const double s = x - (double)k, s2 = s * s, s3 = s2 * s;
-    return (2.0 * s3 - 3.0 * s2 + 1.0) * q[0] + (s3 - 2.0 * s2 + s) * q[1] + (-2.0 * s3 + 3.0 * s2) * q[2]
-           + (s3 - s2) * q[3];
+    return SPT_W * ((2.0 * s3 - 3.0 * s2 + 1.0) * q[0] + (s3 - 2.0 * s2 + s) * q[1] + (-2.0 * s3 + 3.0 * s2) * q[2]
+                    + (s3 - s2) * q[3]);
 }
 /* w(e) e^2 with w = l below 0 and h above, without a branch (the sign of a residual is unpredictable):
    ((h + l) e^2 + (h - l) e |e|) / 2; or, with l < 0 (--slip-misfit exact), the row's table at e */
@@ -167,12 +172,12 @@ static inline double spt_d(int64_t t, double e) {
     const int64_t o = SPT_OFF[t], ng = SPT_OFF[t + 1] - o;
     const double *P = SPT_FD + 2 * o, ih = SPT_IH[t];
     const double x = (e - SPT_E0[t]) * ih;
-    if (!(x > 0.0)) return P[1] * ih;
+    if (!(x > 0.0)) return SPT_W * P[1] * ih;
     const double xe = (double)(ng - 1);
-    if (x >= xe) return P[2 * ng - 1] * ih;
+    if (x >= xe) return SPT_W * P[2 * ng - 1] * ih;
     const int64_t k = (int64_t)x; const double *q = P + 2 * k; const double s = x - (double)k, s2 = s * s;
-    return ((6.0 * s2 - 6.0 * s) * q[0] + (3.0 * s2 - 4.0 * s + 1.0) * q[1] + (6.0 * s - 6.0 * s2) * q[2]
-            + (3.0 * s2 - 2.0 * s) * q[3]) * ih;
+    return SPT_W * ((6.0 * s2 - 6.0 * s) * q[0] + (3.0 * s2 - 4.0 * s + 1.0) * q[1] + (6.0 * s - 6.0 * s2) * q[2]
+                    + (3.0 * s2 - 2.0 * s) * q[3]) * ih;
 }
 static inline double sp_d(double e, double l, double h) {
     if (l < 0.0) return spt_d((int64_t)(-l) - 1, e);
@@ -183,9 +188,9 @@ static inline double sp_d(double e, double l, double h) {
    switching on at m changes sum f_j by m sum G_ji f_j'(e_j) +- m^2 SPB_QI[i], SPB_QI[i] = sum G_ji^2 C_j / 2 (Taylor's
    remainder). Each chain's slopes f_j'(e_j) are kept current (gibbs_run's DS), so a column's pass is one dot product
    per chain, and the exact change (table lookups) is computed only when the bounds leave the decision open. */
-static const double *SPB_QI = NULL;
-static const double *SPB_C = NULL;     /* each row's C_j (as in SPB_QI) */
-static const int32_t *SPB_HO = NULL;   /* each column's likelihood entries, heaviest (G_ji^2 C_j) first: positions in data */
+static __thread const double *SPB_QI = NULL;
+static __thread const double *SPB_C = NULL;     /* each row's C_j (as in SPB_QI) */
+static __thread const int32_t *SPB_HO = NULL;   /* each column's entries, heaviest (G_ji^2 C_j) first: positions in data */
 void sp_bounds(const double *qi, const double *c, const int32_t *ho) { SPB_QI = qi; SPB_C = c; SPB_HO = ho; }
 /* the split misfit's log likelihood at m (lbctx's sp fields): concave in m, a Gaussian on each side of each row's target
    (with --slip-misfit exact's tables, each row's term quasiconvex in m instead: lb_floor) */
@@ -1739,8 +1744,12 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
                     const double *LD, const double *DY, const pmctx *PM, const double *SL2, const double *SH2,
                     const int64_t *SBIN, int64_t SB, const double *LOD, const double *ZLO, const double *KU,
                     const double *LLO, const double *LHI, const double *SC, double zlo, double zhi, double gam,
-                    int64_t *CNT, int64_t *SBST)
+                    int64_t *CNT, int64_t *SBST, const stctx *ST)
 {
+    /* ST (optional, since 2026-11-26): the MFD steps' term (--mfd-step-sd) or the bins about each chain's G-R curve
+       (--mfd-gr-tau), as gibbs_run's; a move changes at most three bins' predictions, so the term's change is the
+       quadratic form's over them: with d_b = ln y1_b - ln y0_b, half the change of S is
+       sum_b d_b (H_b + A_bb lam_b) + d' A d / 2, A over the changed bins. Each chain's lam and H filled at its start. */
     /* SBST (optional, a diagnostic since 2026-11-25): per chain, A's bin and size class (its scaled rate, a share of its
        bin's target: below 1e-4, 1e-4 to 1e-3, 1e-3 to 1e-2, above), K x SB x 4 x 6: splits tried, accepted, merges tried,
        accepted, merges accepted that undo a split accepted in the same call, splits that undo a merge in the same call */
@@ -1751,8 +1760,12 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
     int32_t *tl = (int32_t *)malloc(sizeof(int32_t) * (size_t)(N > 0 ? N : 1));
     unsigned char *mk = (unsigned char *)calloc((size_t)(N > 0 ? N : 1), 1);
     unsigned char *flg = SBST ? (unsigned char *)malloc((size_t)(n > 0 ? n : 1)) : NULL;   /* bit 0 split, bit 1 merged */
+    const int64_t NBs = ST ? ST->NB : 0;
+    double *slam = ST ? (double *)malloc(sizeof(double) * (size_t)NBs) : NULL;
+    double *shh = ST ? (double *)malloc(sizeof(double) * (size_t)NBs) : NULL;
     for (int64_t k = 0; k < K; k++) {
         double *x = X + k * n, *r = R + k * N;
+        if (ST) st_fill(ST, r, slam, shh, k);
         uint64_t *s = rng + 4 * k;
         const double *LODk = LOD + k * SB;
         int64_t *cn = CNT ? CNT + k * SB : NULL, *st = STATS + 4 * k, *sb = SBST ? SBST + k * SB * 24 : NULL;
@@ -1837,9 +1850,31 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
             const int64_t cols[3] = {A, B, C};
             const double dx[3] = {split ? -uA : uA, split ? uB : -uB, split ? uC : -uC};
             const int64_t nt = sm_rows(indptr, indices, data, cols, dx, dv, tl, mk);
-            const double ll = sm_loglik(nt, tl, dv, r, NLIK, s2, RLO, RHI, SL2, SH2, LW, LWL, LD, DY, PM);
+            double ll = sm_loglik(nt, tl, dv, r, NLIK, s2, RLO, RHI, SL2, SH2, LW, LWL, LD, DY, PM);
+            int64_t sbn = 0, sbb[3];
+            double sdl[3];
+            if (ST && ll > -INFINITY) {   /* the MFD term: the bins whose rows the move changes */
+                for (int64_t b = 0; b < NBs && sbn < 3; b++) {
+                    const int64_t j = ST->row[b];
+                    if (!mk[j] || dv[j] == 0.0) continue;
+                    const double y0 = r[j] + ST->dy[b], y1 = y0 + dv[j];
+                    if (!(y1 > 0.0)) { ll = -INFINITY; break; }
+                    sbb[sbn] = b; sdl[sbn++] = log(y1) - log(y0);
+                }
+                if (ll > -INFINITY && sbn) {
+                    double hs = 0.0;
+                    for (int64_t a = 0; a < sbn; a++) {
+                        const int64_t b = sbb[a];
+                        hs += sdl[a] * (shh[b] + ST->A[b * NBs + b] * slam[b]);
+                        for (int64_t c2 = 0; c2 < sbn; c2++) hs += 0.5 * sdl[a] * ST->A[b * NBs + sbb[c2]] * sdl[c2];
+                    }
+                    ll -= hs;
+                }
+            }
             if (ll > -INFINITY && log(unif(s)) < lr + ll) {
                 for (int64_t u = 0; u < nt; u++) r[tl[u]] += dv[tl[u]];
+                for (int64_t a = 0; a < sbn; a++)   /* the MFD term's lam and H follow the changed bins */
+                    st_update(ST, slam, shh, sbb[a], r[ST->row[sbb[a]]] + ST->dy[sbb[a]]);
                 if (split) {
                     x[A] = 0.0; x[B] = uB; x[C] = uC;
                     { const int64_t pa = pos[A], last = onl[--nh]; onl[pa] = last; pos[last] = pa; }
@@ -1863,6 +1898,7 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
     }
     free(onl); free(pos); free(dv); free(tl); free(mk);
     if (flg) free(flg);
+    if (slam) { free(slam); free(shh); }
 }
 
 /* ---- transfer moves: exact draws along fixed directions v (library from build_transfers.py).
@@ -1997,12 +2033,14 @@ def build_kernel():
     L.ss_collapse.argtypes = [I, D, D, P]
     L.sp_bounds.argtypes = [P, P, P]
     L.sp_bounds.restype = None
+    L.sp_weight.argtypes = [D]
+    L.sp_weight.restype = None
     L.ss_collapse.restype = None
     L.kernel_consts.restype = None
     L.swap_run.argtypes = [I] * 3 + [P] * 4 + [I] + [P] * 4 + [D] + [P] * 6 + [P] * 4 + [P] + [P, P] + [P] + [P, I] + [P] * 6 + [D] * 3 + [P, D, P, P]
     L.swap_run.restype = None
     L.splitmerge_run.argtypes = ([I] * 3 + [P] * 4 + [D, I] + [P] * 9 + [I, D, D] + [P] * 4 + [P] * 6 + [P] + [P, P] + [P, I]
-                                 + [P] * 6 + [D] * 3 + [P, P])
+                                 + [P] * 6 + [D] * 3 + [P, P, P])
     L.splitmerge_run.restype = None
     L.transfer_run.argtypes = [I] * 4 + [P] * 9 + [D, I, D, D, D] + [P] * 4
     L.transfer_run.restype = None
@@ -2202,6 +2240,13 @@ def _st_ptr(T, k0=0):
     if ms is None:
         return None
     cs = ms['c'].shape[1] if ms['c'].ndim == 2 else 0
+    vc = getattr(T, 'vc', None)
+    if vc is not None and vc.get('A') is not None:       # DATATYPES_EQUAL 'learned': chain k0's own A (w Q), one chain a call
+        key = f'_v{k0}'
+        if key not in ms:
+            ms[key] = _STC(len(ms['row']), ms['row'].ctypes.data, vc['A'][k0].ctypes.data, ms['c'].ctypes.data + k0 * cs * 8,
+                           *(ms[k].ctypes.data for k in ('dy', 'bx', 'gx')), cs)
+        return ctypes.addressof(ms[key])
     key = '_c' if cs == 0 else f'_c{k0}'
     if key not in ms:
         ms[key] = _STC(len(ms['row']), *(ms[k].ctypes.data for k in ('row', 'A')), ms['c'].ctypes.data + k0 * cs * 8,
@@ -2215,7 +2260,7 @@ def _sp_ptrs(T):
     tab = None if getattr(T, 'split', None) is None else T.split.get('tab')
     L = build_kernel()
     if tab is None:
-        L.sp_tables(None, None, None, None, None)
+        targs = (None, None, None, None, None)
     else:
         if 'FD' not in tab or len(tab['FD']) != 2 * len(tab['F']):   # the kernel's layout: values and step-scaled slopes
             hh = 1.0 / tab['IH']                                       # interleaved, and each table's step
@@ -2223,15 +2268,141 @@ def _sp_ptrs(T):
             hpt = np.repeat(hh, np.diff(off))
             tab['H'] = np.ascontiguousarray(hh)
             tab['FD'] = np.ascontiguousarray(np.column_stack([tab['F'], tab['D'] * hpt]).ravel())
-        L.sp_tables(_ptr(tab['E0']), _ptr(tab['IH']), _ptr(tab['H']), tab['OFF'].ctypes.data, _ptr(tab['FD']))
+        targs = (_ptr(tab['E0']), _ptr(tab['IH']), _ptr(tab['H']), tab['OFF'].ctypes.data, _ptr(tab['FD']))
     qi = _off_bounds_qi(T)
-    if qi is None:
-        L.sp_bounds(None, None, None)
-    else:
-        L.sp_bounds(_ptr(qi), _ptr(T.split['C_row']), T.split['HO'].ctypes.data)
+    bargs = (None, None, None) if qi is None else (_ptr(qi), _ptr(T.split['C_row']), T.split['HO'].ctypes.data)
+    L.sp_tables(*targs)                               # in this thread; every kernel thread sets its own (_tls_set)
+    L.sp_bounds(*bargs)
+    L.sp_weight(1.0)
+    T._sp_set = (targs, bargs)
     if getattr(T, 'split', None) is None:
         return None, None
     return _ptr(T.split['L2']), _ptr(T.split['H2'])
+
+
+def _tls_set(lib, T, k=None):
+    """The kernel's thread-local tables, bounds and slip weight (sp_tables, sp_bounds, sp_weight), set in the calling
+    thread before its kernel call (_sp_ptrs has built them): the shared ones, or with DATATYPES_EQUAL 'learned' (T.vc)
+    chain k's bounds and slip weight."""
+    targs, bargs = getattr(T, '_sp_set', ((None,) * 5, (None,) * 3))
+    lib.sp_tables(*targs)
+    vc = getattr(T, 'vc', None)
+    if vc is not None and k is not None and bargs[0] is not None and vc.get('QI') is not None:
+        lib.sp_bounds(_ptr(vc['QI'][k]), _ptr(vc['CR'][k]), bargs[2])
+    else:
+        lib.sp_bounds(*bargs)
+    lib.sp_weight(float(vc['w'][k, vc['gi']['slip']]) if vc is not None and k is not None and 'slip' in vc['gi'] else 1.0)
+
+
+def _vc_shared(T, k, shared):
+    """DATATYPES_EQUAL 'learned': the kernel's shared pointers (lw's four, the tables' structure, the split weights, then
+    the rest) with chain k's own tables' structure and split weights in place of T's."""
+    vc = T.vc
+    sh = list(shared)
+    if vc.get('pm_c') is not None:
+        sh[4] = ctypes.addressof(vc['pm_c'][k])
+    if vc.get('L2') is not None:
+        sh[5], sh[6] = _ptr(vc['L2'][k]), _ptr(vc['H2'][k])
+    return tuple(sh)
+
+
+VC_GROUPS = ('slip', 'mfd', 'paleo')
+
+
+def vc_build(T, K):
+    """DATATYPES_EQUAL 'learned' (2026-11-26, the user's choice; Fukuda & Johnson 2010's variance components): each chain's
+    own weight w_g on each data group's log likelihood (the slip rates with the summed slip rates, the MFD bins, the paleo
+    sites), drawn with everything else. T keeps the unweighted terms (so every recorded misfit is unweighted); each chain
+    has its own copies of what the weights scale, rebuilt by vc_apply: the split weights (L2, H2) of the Gaussian rows,
+    the paleo and MFD curves' tables (PM), the off-rupture bounds (QI from its parts by group, C_row), the MFD term's
+    matrix (--mfd-gr-tau, A = w Q, its c with it); the slip-rate and summed-slip tables (shared) through the kernel's
+    thread-local weight (sp_weight). Every weight starts at 1. T.vc_spec (main): the groups' row indices, expected
+    misfits, and the tables' groups."""
+    sp_ = T.vc_spec
+    names = [g_ for g_ in VC_GROUPS if g_ in sp_['rows']]
+    gi = {g_: i for i, g_ in enumerate(names)}
+    vc = dict(names=names, gi=gi, E=np.array([float(sp_['E'][g_]) for g_ in names]), w=np.ones((K, len(names))),
+              rows=[np.asarray(sp_['rows'][g_], np.int64) for g_ in names],
+              a0=float(sp_.get('a0', 0.0)), b0=float(sp_.get('b0', 0.0)))   # the weights' Gamma prior (0, 0: Jeffreys')
+    rg = np.full(T.N, -1, np.int64)                      # each row's group (-1: none, such as a constraint's)
+    for g_ in names:
+        rg[np.asarray(sp_['rows'][g_], np.int64)] = gi[g_]
+    if getattr(T, 'split', None) is not None:
+        L2b, H2b = np.asarray(T.split['L2'], float), np.asarray(T.split['H2'], float)
+        tabrow = L2b < 0                                 # a table's row: its weight the slip group's, through sp_weight
+        if tabrow.any() and 'slip' not in gi:
+            raise SystemExit('DATATYPES_EQUAL learned: tabulated rows without a slip group')
+        vc['rg_sp'] = np.where(tabrow, -1, rg)
+        vc['L2b'], vc['H2b'] = L2b.copy(), H2b.copy()
+        vc['L2'] = np.ascontiguousarray(np.tile(L2b, (K, 1)))
+        vc['H2'] = np.ascontiguousarray(np.tile(H2b, (K, 1)))
+        if T.split.get('QI') is not None and len(T.split['QI']) == T.n:   # the bounds: QI = sum over groups w_g QI_g
+            Cb = np.asarray(T.split['C_row'], float).copy()
+            rgc = np.where(tabrow, gi.get('slip', -1), rg)
+            col = np.repeat(np.arange(T.n), np.diff(T.indptr))
+            use = np.ones(len(col), bool)
+            pf = getattr(T, 'pass_end', None)
+            if pf is not None:
+                use = np.arange(len(col)) < np.asarray(pf)[col]
+            cont = 0.5 * T.data ** 2 * Cb[T.indices]
+            ge = rgc[T.indices]
+            vc['QIp'] = np.array([np.bincount(col[use & (ge == q)], weights=cont[use & (ge == q)], minlength=T.n)
+                                  for q in range(-1, len(names))])
+            vc['Cb'], vc['rgc'] = Cb, rgc
+            vc['QI'] = np.ascontiguousarray(np.tile(np.asarray(T.split['QI'], float), (K, 1)))
+            vc['CR'] = np.ascontiguousarray(np.tile(Cb, (K, 1)))
+    PM = None if T.lw is None else T.lw.get('PM')
+    if PM is not None:                                   # each curve table's group: the paleo sites', then the bins'
+        nt = len(PM['V0'])
+        tg = np.asarray(sp_['pm_tg'], np.int64)
+        if len(tg) != nt:
+            raise SystemExit('DATATYPES_EQUAL learned: the curve tables\' groups do not match the tables')
+        tgi = np.array([gi.get(VC_GROUPS[t], -1) if t >= 0 else -1 for t in tg], np.int64)
+        ng = int(PM['NG'])
+        vc['pm_tf'] = np.repeat(tgi, ng) if len(PM['F']) == nt * ng else tgi
+        vc['pm_tk'] = np.repeat(tgi, ng) if len(PM['K']) == nt * ng else tgi
+        vc['PMF'] = [np.ascontiguousarray(np.array(PM['F'], float)) for _ in range(K)]
+        vc['PMD'] = [np.ascontiguousarray(np.array(PM['D'], float)) for _ in range(K)]
+        vc['PMK'] = [np.ascontiguousarray(np.array(PM['K'], float)) for _ in range(K)]
+        vc['pm_c'] = [_PMC(PM['I'].ctypes.data, PM['V0'].ctypes.data, vc['PMF'][k].ctypes.data, vc['PMD'][k].ctypes.data,
+                           vc['PMK'][k].ctypes.data, float(PM['H']), int(PM['NG'])) for k in range(K)]
+    ms = getattr(T, 'mstep', None)
+    if ms is not None:
+        if not ms.get('joint'):
+            raise SystemExit('DATATYPES_EQUAL learned: with --mfd-gr-tau, not --mfd-step-sd')
+        if 'mfd' not in gi:
+            raise SystemExit('DATATYPES_EQUAL learned: --mfd-gr-tau without an MFD group')
+        ms['wk'] = np.ones(K)
+        vc['A'] = np.ascontiguousarray(np.tile(np.asarray(ms['Q'], float)[None], (K, 1, 1)))
+    T.vc = vc
+    return vc
+
+
+def vc_apply(T, k, w):
+    """DATATYPES_EQUAL 'learned': chain k's weights w (one per group, vc['names']) put into its copies (vc_build)."""
+    vc = T.vc
+    w = np.asarray(w, float)
+    fac = lambda grp: np.where(grp >= 0, w[np.maximum(grp, 0)], 1.0)
+    if 'L2b' in vc:
+        f = fac(vc['rg_sp'])
+        vc['L2'][k] = np.where(vc['L2b'] < 0, vc['L2b'], vc['L2b'] * f)
+        vc['H2'][k] = np.where(vc['L2b'] < 0, vc['H2b'], vc['H2b'] * f)
+    if 'QIp' in vc:
+        vc['QI'][k] = (vc['QIp'][0] + w @ vc['QIp'][1:]) * (1.0 + 1e-12)   # inflated, as _off_bounds_qi's own
+        vc['CR'][k] = vc['Cb'] * fac(vc['rgc'])
+    if 'PMF' in vc:
+        PM = T.lw['PM']
+        ff, fk = fac(vc['pm_tf']), fac(vc['pm_tk'])
+        vc['PMF'][k][:] = PM['F'] * ff
+        vc['PMD'][k][:] = PM['D'] * ff
+        vc['PMK'][k][:] = PM['K'] * fk
+    if 'A' in vc:
+        ms = T.mstep
+        wm = float(w[vc['gi']['mfd']])
+        ms['c'][k] *= wm / ms['wk'][k]                   # c = w Q (ln dy + L + shape): its curve kept, its weight changed
+        ms['wk'][k] = wm
+        vc['A'][k] = wm * np.asarray(ms['Q'], float)
+    vc['w'][k] = w
 
 
 def _off_bounds_qi(T):
@@ -2383,10 +2554,20 @@ def sweeps_c(lib, T, X, R, rng, nsweeps, threads=1, MUZ=None, KZ=None, SM=None, 
     shared = (*_lw_ptrs(T), _pm_ptr(T), *_sp_ptrs(T), *_lw_sub_ptrs(T), *_pass_ptrs(T))
     stp = {int(g_[0]): _st_ptr(T, int(g_[0])) for g_ in groups if len(g_)}
 
+    vc = getattr(T, 'vc', None)
+
     def work(ks):
         if len(ks) == 0:
             return
-        k0, k1 = int(ks[0]), int(ks[-1]) + 1
+        if vc is None:                                   # the chains of a group together, sharing the weighted tables
+            _tls_set(lib, T)
+            run(int(ks[0]), int(ks[-1]) + 1, shared, stp[int(ks[0])])
+        else:                                            # DATATYPES_EQUAL 'learned': one chain a call, with its own weights
+            for k in ks:
+                _tls_set(lib, T, int(k))
+                run(int(k), int(k) + 1, _vc_shared(T, int(k), shared), _st_ptr(T, int(k)))
+
+    def run(k0, k1, shared, st):
         lib.gibbs_run(T.N, T.n, k1 - k0, _ptr(T.indptr), _ptr(T.indices), _ptr(T.data), _ptr(T.inv_csq),
                       _ptr(T.lo), _ptr(T.hi), _ptr(T.beta), T.sigma,
                       ctypes.c_void_p(X.ctypes.data + k0 * T.n * 8), ctypes.c_void_p(R.ctypes.data + k0 * T.N * 8),
@@ -2398,7 +2579,7 @@ def sweeps_c(lib, T, X, R, rng, nsweeps, threads=1, MUZ=None, KZ=None, SM=None, 
                       None if sbin is None else _ptr(sbin), SB, _ptr(KC[0]), _ptr(KC[1]), _ptr(KC[2]),
                       None if CNT is None else ctypes.c_void_p(CNT.ctypes.data + k0 * SB * 8), T.gam,
                       None if T.rlo is None else _ptr(T.rlo),
-                      None if T.rhi is None else _ptr(T.rhi), *shared, stp[k0])
+                      None if T.rhi is None else _ptr(T.rhi), *shared, st)
     if len(groups) == 1:
         work(groups[0])
     else:
@@ -2475,17 +2656,26 @@ def swaps_c(lib, T, X, R, rng, nacc, threads=1, LOD=None, KC=None, CNT=None):
     shared = (*_lw_ptrs(T), _pm_ptr(T), *_sp_ptrs(T))   # built once, before the threads (see sweeps_c)
     lwsub = _lw_sub_ptrs(T)
     stp = {int(g_[0]): _st_ptr(T, int(g_[0])) for g_ in groups if len(g_)}
+    vc = getattr(T, 'vc', None)
 
     def work(ks):
         if len(ks) == 0:
             return
-        k0, k1 = int(ks[0]), int(ks[-1]) + 1
+        if vc is None:
+            _tls_set(lib, T)
+            run(int(ks[0]), int(ks[-1]) + 1, shared, stp[int(ks[0])])
+        else:                                            # DATATYPES_EQUAL 'learned': one chain a call (see sweeps_c)
+            for k in ks:
+                _tls_set(lib, T, int(k))
+                run(int(k), int(k) + 1, _vc_shared(T, int(k), shared), _st_ptr(T, int(k)))
+
+    def run(k0, k1, shared, st):
         lib.swap_run(T.N, T.n, k1 - k0, _ptr(T.indptr), _ptr(T.indices), _ptr(T.data), _ptr(T.csq), len(pi),
                      _ptr(pi), _ptr(pj), _ptr(gij), _ptr(T.beta), T.sigma,
                      ctypes.c_void_p(X.ctypes.data + k0 * T.n * 8), ctypes.c_void_p(R.ctypes.data + k0 * T.N * 8),
                      ctypes.c_void_p(rng.ctypes.data + k0 * 32), ctypes.c_void_p(nacc.ctypes.data + k0 * 8),
                      None if T.rlo is None else _ptr(T.rlo), None if T.rhi is None else _ptr(T.rhi), *shared,
-                     stp[k0], None if sbin is None else _ptr(sbin), SB,
+                     st, None if sbin is None else _ptr(sbin), SB,
                      None if not xb else ctypes.c_void_p(LOD.ctypes.data + k0 * SB * 8),
                      None if T.zlo_vec is None else _ptr(T.zlo_vec), None if T.ku_vec is None else _ptr(T.ku_vec),
                      None if not xb else _ptr(KC[0]), None if not xb else _ptr(KC[1]), None if not xb else _ptr(KC[2]),
@@ -2543,11 +2733,20 @@ def splitmerge_c(lib, T, X, R, rng, stats, threads=1, LOD=None, KC=None, CNT=Non
     nlik = T.n_fit if getattr(T, 'pass_end', None) is not None else T.N
     groups = np.array_split(np.arange(K), max(1, min(threads, K)))
     shared = (*_lw_ptrs(T), _pm_ptr(T), *_sp_ptrs(T))   # built once, before the threads (see sweeps_c)
+    vc = getattr(T, 'vc', None)
 
     def work(ks):
         if len(ks) == 0:
             return
-        k0, k1 = int(ks[0]), int(ks[-1]) + 1
+        if vc is None:
+            _tls_set(lib, T)
+            run(int(ks[0]), int(ks[-1]) + 1, shared, _st_ptr(T, int(ks[0])))
+        else:                                            # DATATYPES_EQUAL 'learned': one chain a call (see sweeps_c)
+            for k in ks:
+                _tls_set(lib, T, int(k))
+                run(int(k), int(k) + 1, _vc_shared(T, int(k), shared), _st_ptr(T, int(k)))
+
+    def run(k0, k1, shared, st):
         lib.splitmerge_run(T.N, T.n, k1 - k0, _ptr(T.indptr), _ptr(T.indices), _ptr(T.data), _ptr(T.csq), T.sigma, nlik,
                            _ptr(sm['TA']), _ptr(sm['TB']), _ptr(sm['TC']), _ptr(sm['LAB']), _ptr(sm['LAC']), _ptr(sm['AP']),
                            _ptr(sm['BP']), _ptr(sm['BL']), _ptr(sm['INH']), sm['nprop'], sm['scale'], sm['smax'],
@@ -2558,7 +2757,7 @@ def splitmerge_c(lib, T, X, R, rng, stats, threads=1, LOD=None, KC=None, CNT=Non
                            None if T.zlo_vec is None else _ptr(T.zlo_vec), None if T.ku_vec is None else _ptr(T.ku_vec),
                            _ptr(KC[0]), _ptr(KC[1]), _ptr(KC[2]), T.zlo, T.zhi, T.gam,
                            None if CNT is None else ctypes.c_void_p(CNT.ctypes.data + k0 * SB * 8),
-                           None if SBST is None else ctypes.c_void_p(SBST.ctypes.data + k0 * SB * 24 * 8))
+                           None if SBST is None else ctypes.c_void_p(SBST.ctypes.data + k0 * SB * 24 * 8), st)
     if len(groups) == 1:
         work(groups[0])
     else:
@@ -3160,9 +3359,9 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
         raise NotImplementedError('the band is not implemented for transfer moves or the hierarchical prior')
     split_merge = bool(split_merge and getattr(T, 'sm', None) is not None)
     smstats = np.zeros((K, 4), np.int64)                 # --split-merge, per chain: splits tried, accepted; merges tried,
-    if split_merge and (backend != 'c' or T.pkind != 3 or T.ss is None or T.mstep is not None or transfers):   # accepted
-        raise NotImplementedError('split/merge moves (--split-merge) need spike-and-slab and the C kernel, without the MFD '
-                                  'steps\' term or transfer moves')
+    if split_merge and (backend != 'c' or T.pkind != 3 or T.ss is None or transfers):   # accepted (the MFD term: since
+        raise NotImplementedError('split/merge moves (--split-merge) need spike-and-slab and the C kernel, without '   # 2026-11-26)
+                                  'transfer moves')
     if split_merge and getattr(T, 'ss_fold', None) is not None and T.split is not None:
         nb_, ne_ = int(T.ss_fold['NB']), int(T.ss_fold['NB']) + int(T.ss_fold['NSR'])   # the folded rows are Gaussian with
         if not (np.all(T.split['L2'][nb_:ne_] == 1.0) and np.all(T.split['H2'][nb_:ne_] == 1.0)):   # weight 1 in the
@@ -3259,8 +3458,10 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
         gw_ = T.group_weights
         tr['group_weights'] = np.array([[gw_['w'][g_], gw_['n'][g_]] for g_ in ('slip', 'mfd', 'paleo') if g_ in gw_['w']])
         tr['group_names'] = np.array([g_ for g_ in ('slip', 'mfd', 'paleo') if g_ in gw_['w']])
-    if T.mstep is not None and T.mstep.get('joint'):     # --mfd-gr-tau: its tolerance (decades a step)
-        tr['mfd_gr_tau'] = T.mstep['tau_dec']
+    if T.mstep is not None and T.mstep.get('joint'):     # --mfd-gr-tau: its tolerance as given, and per step and mean level
+        tr['mfd_gr_tau'] = T.mstep['tau_dec']            # (decades; cru_common.gr_tau reads them, older runs' too)
+        tr['mfd_gr_tau_step'], tr['mfd_gr_tau_mean'] = T.mstep['tau_step'], T.mstep['tau_mean']
+        tr['mfd_gr_tau_per'] = np.array(T.mstep['per'])
     elif T.mstep is not None:                            # --mfd-step-sd: its tolerance, and its value if the steps scatter so
         tr['mfd_step_sd'], tr['mfd_step_expect'] = T.mstep['sigma_s'], len(T.mstep['pairs']) - 1
     samp = None
@@ -3296,6 +3497,12 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
     KC = kernel_consts(lib, T) if backend == 'c' else None   # the kernel's per-rupture constants, once per run
     if backend == 'c':
         _off_bounds_qi(T)                                # --off-bounds' sums and column order (~15 s at 630k): set-up,
+    if getattr(T, 'vc_spec', None) is not None:          # DATATYPES_EQUAL 'learned': each chain's weighted copies
+        if backend != 'c':
+            raise NotImplementedError('DATATYPES_EQUAL learned is implemented in the C kernel only')
+        vc_build(T, K)
+        tr['group_names'] = np.array(T.vc['names'])
+        tr['group_expect'] = T.vc['E'].copy()
     t0 = time.time()                                     # not sampling
     he = thin if ((H is None and SS is None) or not hyper_every) else max(1, min(int(hyper_every), thin))
     if collapse and not (T.mstep is not None and T.mstep.get('joint')):   # --collapse: nothing to draw between sweeps, so
@@ -3407,6 +3614,29 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
                     else R[:, nbal:T.n_fit] ** 2)           # --slip-misfit exact: each cross-section's table
             tr.setdefault('slip_sum', np.zeros((K, n_rec)))[:, rec] = (np.sum(R_ss, 1) / T.sigma ** 2
                                                                        / float(getattr(T, 'temper_slip_sum', 1.0)))
+        if getattr(T, 'vc', None) is not None:               # DATATYPES_EQUAL 'learned': each group's misfit as fitted
+            vc_ = T.vc                                       # (unweighted), and each chain's weights drawn given them:
+            gm_ = np.zeros((K, len(vc_['names'])))           # Jeffreys' prior 1/w, so w_g ~ Gamma(E_g / 2, rate chi2_g / 2)
+            cw_ = np.ones(nd)                                # each row's Gaussian share: (1 - b) on a curve's rows
+            if PMr is not None:
+                cw_[PMr['rows']] = 1.0 - b_p
+            if MFr is not None:
+                cw_[MFr['rows']] = 1.0 - b_m
+            for q_, rows_ in enumerate(vc_['rows']):
+                rd_ = rows_[rows_ < nd]
+                rd_ = rd_[cw_[rd_] > 0]                      # (a curve's row out of the Gaussian not added and taken away)
+                gm_[:, q_] = (C_[:, rd_] @ cw_[rd_]) / T.sigma ** 2
+            if PMr is not None and 'paleo' in vc_['gi'] and b_p > 0:
+                gm_[:, vc_['gi']['paleo']] += b_p * tr['paleo_misfit'][:, rec]
+            if MFr is not None and 'mfd' in vc_['gi'] and b_m > 0:
+                gm_[:, vc_['gi']['mfd']] += b_m * tr['mfd_misfit'][:, rec]
+            if T.slip_sum is not None and 'slip' in vc_['gi']:
+                gm_[:, vc_['gi']['slip']] += tr['slip_sum'][:, rec]
+            wd_ = g.gamma(vc_['a0'] + vc_['E'][None, :] / 2.0, 1.0 / np.maximum(vc_['b0'] + gm_ / 2.0, 1e-300))
+            for k_ in range(K):
+                vc_apply(T, k_, wd_[k_])
+            tr.setdefault('group_w', np.zeros((K, n_rec, len(vc_['names']))))[:, rec] = wd_
+            tr.setdefault('group_misfit', np.zeros((K, n_rec, len(vc_['names']))))[:, rec] = gm_
         if T.mstep is not None and not T.mstep.get('joint'):   # --mfd-step-sd: the MFD steps' term, on its own
             tr.setdefault('mfd_step', np.zeros((K, n_rec)))[:, rec] = mstep_value(T.mstep, R)
         elif T.mstep is not None:                            # --mfd-gr-tau: each chain's curve, its b, ln(s m) and N(M>=5)
@@ -3571,7 +3801,9 @@ def report(tr, burn, thin, names=None):
     if 'mfd_gr_b' in tr and 'mfd_pdf_rows' in tr:    # --mfd-gr-tau: the bins about each draw's G-R curve, and its b and level
         v, bb, lv = tr['mfd_misfit'][:, nb:], tr['mfd_gr_b'][:, nb:], np.exp(tr['mfd_gr_level'][:, nb:])
         q_ = lambda x: f'{np.mean(x):.3f} (5-95% {np.quantile(x, .05):.3f}-{np.quantile(x, .95):.3f})'
-        print(f'MFD misfit (--mfd-gr-tau {float(tr["mfd_gr_tau"]):g}, the bins about each draw\'s G-R curve): {v.mean():.1f} on average '
+        print(f'MFD misfit (--mfd-gr-tau {float(tr["mfd_gr_tau"]):g}'
+              + (' per sqrt(unit M)' if str(tr.get('mfd_gr_tau_per', 'step')) == 'unit' else ' a step')
+              + f', the bins about each draw\'s G-R curve): {v.mean():.1f} on average '
               f'(5-95% {np.quantile(v, .05):.1f}-{np.quantile(v, .95):.1f}; near {len(tr["mfd_pdf_rows"])} if they scatter about it as '
               f'the tolerance says), in the likelihood in place of the bins\' own PDFs; the curve\'s b {q_(bb)}, its level s m '
               f'(the N scaling times the magnitude-uncertainty factor) {q_(lv)}, its N(M>=5) s m N(b) {q_(tr["mfd_gr_n5"][:, nb:])} '
@@ -3581,6 +3813,21 @@ def report(tr, burn, thin, names=None):
         print(f'MFD misfit (log10 part, sum (log10(total / R_j) / s_j)^2, s_j = log10(1 + sigma_j / R_j)): {v.mean():.1f} '
               f'on average (5-95% {np.quantile(v, .05):.1f}-{np.quantile(v, .95):.1f}), in the likelihood '
               f'{_wt(float(tr.get("mfd_log_b", 1.0)))}')
+    if 'group_w' in tr:                              # DATATYPES_EQUAL 'learned': each group's weight, as drawn after burn-in
+        gw_, gm_ = tr['group_w'][:, nb:], tr['group_misfit'][:, nb:]
+        parts_ = []
+        for q_, nm_ in enumerate(tr['group_names']):
+            w_ = gw_[:, :, q_]
+            parts_.append(f'{nm_} {w_.mean():.3f} (5-95% {np.quantile(w_, .05):.3f}-{np.quantile(w_, .95):.3f}; its '
+                          f'uncertainties x {1 / np.sqrt(w_.mean()):.2f}; misfit {gm_[:, :, q_].mean():.1f} against '
+                          f'{float(tr["group_expect"][q_]):.1f} expected)')
+        print('learned group weights (DATATYPES_EQUAL learned): ' + '; '.join(parts_))
+        if 'mfd_gr_tau' in tr and 'mfd' in list(tr['group_names']):
+            w_ = gw_[:, :, list(tr['group_names']).index('mfd')]
+            te_ = float(tr['mfd_gr_tau']) / np.sqrt(w_)
+            print(f'   the MFD\'s G-R tolerance in effect, MFD_GR_TAU / sqrt(w): {np.median(te_):.4f} (5-95% '
+                  f'{np.quantile(te_, .05):.4f}-{np.quantile(te_, .95):.4f})'
+                  + (' decades per sqrt(unit M)' if str(tr.get('mfd_gr_tau_per', 'step')) == 'unit' else ' decades a step'))
     if 'paleo_misfit' in tr:                         # --paleo-misfit: in the likelihood in place of the paleo rows' Gaussian
         v = tr['paleo_misfit'][:, nb:]
         print(f'paleo misfit (--paleo-misfit {tr["paleo_mode"]}; -2 ln of each site\'s recurrence-interval PDF, from its minimum, on '
@@ -4602,7 +4849,9 @@ def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=4000
     and merge moves after each sweep (nprop a sweep), against a grid integral: each rate's P(on), E[log10 u | on], and the
     two arrangements' probabilities, A alone and B with C. variant 'curve': the slip-rate rows split normals (lopsided
     weights) and the paleo-like row scored by a curve (the paleo tables, scaled out of the Gaussian) with positivity on
-    it, the machinery main() uses at 630k."""
+    it, the machinery main() uses at 630k. variant 'mfdterm' (2026-11-26): the gauss variant with the MFD term's
+    quadratic form (stctx, as --mfd-step-sd and --mfd-gr-tau give it) over the two bins' log totals, S = lam' A lam -
+    2 c' lam, in gibbs_run's updates and in the moves (a move changing both bins at once)."""
     print(f'split/merge moves (--split-merge, {variant}): A and B + C, spike-and-slab, vs a grid integral')
     DA, DB, DC, t0 = 2.0, 1.5, 1.2, 0.3
     al, be = DA / DB, DA / DC
@@ -4630,7 +4879,15 @@ def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=4000
             e = (np.tensordot(G[j], U, 1) - d[j]) / sd[j]
             w = np.where(e < 0, L2s, H2s) if j < 2 else 1.0
             out -= 0.5 * w * e * e
+        if variant == 'mfdterm':                     # the MFD term over the bins' totals (rows 3 and 4, scaled by sd_b)
+            with np.errstate(divide='ignore', invalid='ignore'):
+                lam = np.stack([np.log(np.tensordot(G[3], U, 1) / sd_b + y_off), np.log(np.tensordot(G[4], U, 1) / sd_b + y_off)])
+            S_ = np.einsum('i...,ij,j...->...', lam, Am, lam) - 2.0 * np.tensordot(cm, lam, 1)
+            out -= 0.5 * np.where(np.isfinite(S_), S_, np.inf)
         return out
+    Am = np.array([[0.6, -0.4], [-0.4, 0.6]])              # (variant 'mfdterm': the term's A, its minimum at the targets)
+    y_off = 2.0                                     # an offset in each bin's total, so that either arrangement is allowed
+    cm = Am @ np.log(np.array([tA, tBC]) / sd_b + y_off)
     p_on, e_u, pat = _grid3_exact(loglik, lo10, sv, [1, 0, 0], [2.0, 1.0])
     Gs, ds = G / sd[:, None], d / sd
     if variant == 'curve':
@@ -4648,6 +4905,11 @@ def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=4000
                   F=tab['F'], D=tab['DF'], K=tab['KAPPA'], H=tab['H'], NG=tab['NG'], rows=np.array([], np.int64), eps=1.0,
                   d_data=d, mode='gaussian', b=0.0)
         T.lw = dict(W=np.zeros(5), LD=np.zeros(5), DY=np.ascontiguousarray(ds), rows=np.array([], np.int64), tau=None, PM=pm)
+    if variant == 'mfdterm':                         # the term itself (each bin's total plus the offset: dy = d + offset)
+        T.mstep = dict(row=np.array([3, 4], np.int64), A=np.ascontiguousarray(Am), c=np.ascontiguousarray(cm),
+                       dy=np.ascontiguousarray(ds[[3, 4]] + y_off), bx=np.array([0, 1, 1], np.int32),
+                       gx=np.ascontiguousarray(Gs[[3, 4, 4], [0, 1, 2]]), sigma_s=1.0, pairs=[(0, 1), (0, 1)],
+                       D=np.zeros((1, 2)), e=np.zeros(1), tau=1.0)
     set_split_merge(T, [0], [1], [2], [np.log(al)], [np.log(be)], nprop)
     K = 8
     X0 = np.tile([0.3, 0.0, 0.0], (K, 1))
@@ -5139,6 +5401,106 @@ def selftest_groupweights(backends=('c', 'numpy'), ws=0.4, wp=3.0):
     return bool(ok)
 
 
+def selftest_learned(threads=(1, 2)):
+    """--group-weights learned (DATATYPES_EQUAL 'learned'), as main() sets it up: selftest_groupweights' two spike-and-slab
+    rates with swap moves, a Gaussian (slip) row and a paleo row's tabulated misfit, each group's weight w_g drawn per
+    chain given its misfit m_g; with a Gamma(a0, b0) prior on each weight (1, 1 here: Jeffreys' (0, 0), the default, is
+    improper with a group of one row), the rates' marginal is prior x prod_g (b0 + m_g / 2)^-(a0 + E_g / 2), against a
+    grid integral: P(on), E[log10 m | on] and E[w_g] (= E[(a0 + E_g / 2) / (b0 + m_g / 2)]); on one thread and on two (the
+    kernel's thread-local tables and weights); the recorded misfits unweighted."""
+    from scipy.special import betaln
+    from paleo_misfit import PALEO_EPS, tables
+    a0, b0, Es, Ep = 1.0, 1.0, 1.0, 1.0
+    print(f'learned group weights (--group-weights learned): Gamma({a0:g}, {b0:g}) prior, E slip {Es:g}, paleo {Ep:g}; '
+          'spike-and-slab with swaps vs a grid integral')
+    ok = True
+    site = dict(name='test', section=0, best=0.03, sd=0.009, q=np.array([0.012, 0.019, 0.034, 0.05]))
+    tab = tables([site], 'years')
+    c0, cp, sig, lo10, su, a_, b_ = np.array([1.0, 0.7]), np.array([0.5, 1.0]), 0.02, np.array([-4.0, -4.0]), np.array([0.1, 0.1]), 1.0, 1.0
+    d0, eps, sd = 0.07, PALEO_EPS, site['sd']
+    pm = dict(I=np.array([-1, 0], np.int32), V0=np.ascontiguousarray(tab['U0'] - np.log(sd / eps)), F=tab['F'].copy(),
+              D=tab['DF'].copy(), K=tab['KAPPA'].copy(), H=tab['H'], NG=tab['NG'], rows=np.array([1]), eps=eps,
+              d_data=np.array([d0, site['best'] / sd]), mode='years', b=1.0, w=1.0)
+    pmr = dict(pm, V0=np.ascontiguousarray(tab['U0']), F=tab['F'], D=tab['DF'])   # in u = ln(rate), for the grid
+    u = [np.linspace(l, min(8 * sv, 1.0), 2001) for l, sv in zip(lo10, su)]
+    gw = []
+    for ui, sv in zip(u, su):
+        ww = np.full(len(ui), ui[1] - ui[0])
+        ww[[0, -1]] *= 0.5
+        f = np.where(ui > 0, np.exp(-ui ** 2 / (2 * sv ** 2)), 1.0) * ww
+        gw.append(f / f.sum())
+    pg = [np.exp(betaln(a_ + k, b_ + 2 - k) - betaln(a_, b_)) for k in range(3)]
+    M1, M2 = np.meshgrid(10 ** u[0], 10 ** u[1], indexing='ij')
+
+    def parts(m1, m2):
+        m1, m2 = np.broadcast_arrays(m1, m2)
+        yg, yp = c0[0] * m1 + c0[1] * m2, cp[0] * m1 + cp[1] * m2
+        with np.errstate(divide='ignore'):
+            f = np.where(yp > 0, _pm_f_np(pmr, np.zeros(yp.shape, np.int64), np.log(np.maximum(yp, 1e-300))), np.inf)
+        return (yg - d0) ** 2 / sig ** 2, 2.0 * f                  # each group's misfit m_g
+
+    def Lb(m1, m2):
+        ms_, mp_ = parts(m1, m2)
+        return (b0 + ms_ / 2) ** -(a0 + Es / 2) * (b0 + mp_ / 2) ** -(a0 + Ep / 2)
+
+    def Ew(m1, m2):
+        ms_, mp_ = parts(m1, m2)
+        return (a0 + Es / 2) / (b0 + ms_ / 2), (a0 + Ep / 2) / (b0 + mp_ / 2)
+    L1, L2, L12 = Lb(10 ** u[0], 0.0), Lb(0.0, 10 ** u[1]), Lb(M1, M2) * gw[0][:, None] * gw[1][None, :]
+    w10, w01, w11 = pg[1] * (gw[0] @ L1), pg[1] * (gw[1] @ L2), pg[2] * L12.sum()
+    W_ = w10 + w01 + w11
+    p_on = [(w10 + w11) / W_, (w01 + w11) / W_]
+    e_u = [(pg[1] * (gw[0] * u[0]) @ L1 + pg[2] * (L12.sum(1) @ u[0])) / (w10 + w11),
+           (pg[1] * (gw[1] * u[1]) @ L2 + pg[2] * (L12.sum(0) @ u[1])) / (w01 + w11)]
+    E1, E2, E12 = Ew(10 ** u[0], 0.0), Ew(0.0, 10 ** u[1]), Ew(M1, M2)
+    e_w = [(pg[1] * (gw[0] * E1[q]) @ L1 + pg[1] * (gw[1] * E2[q]) @ L2 + pg[2] * (L12 * E12[q]).sum()) / W_ for q in range(2)]
+    Gs = np.vstack([c0, cp * eps / sd])
+    dv = np.array([d0, eps * site['best'] / sd])
+    for th in threads:
+        T = Target(sp.csc_matrix(Gs), dv, sig, 0.0, 10.0, logbox=(-3.0, 0.0, 0.0),
+                   pairs=(np.array([0]), np.array([1]), np.array([Gs[:, 0] @ Gs[:, 1]])))
+        T.zlo_vec = np.ascontiguousarray(lo10 * LN10)
+        T.ku_vec = np.ascontiguousarray(1.0 / (2.0 * (su * LN10) ** 2))
+        T.pkind = 3
+        T.ss = dict(bins=np.zeros(2, np.int64), B=1, nb=np.array([2.0]), a=a_, b=b_)
+        T.split = dict(L2=np.ones(2), H2=np.ones(2))     # unweighted: each chain's weights in its own copies
+        T.lw = dict(W=np.zeros(2), LD=np.zeros(2), DY=np.ascontiguousarray(dv), rows=np.array([], np.int64), tau=None,
+                    PM=dict(pm))
+        T.vc_spec = dict(rows={'slip': np.array([0]), 'paleo': np.array([1])}, E={'slip': Es, 'paleo': Ep},
+                         pm_tg=np.array([VC_GROUPS.index('paleo')]), a0=a0, b0=b0)
+        K, sw = 8, 40000
+        tr = sample(T, np.tile([0.04, 0.0], (K, 1)), sw, sw // 10, 1, 'c', th, 41, monitor=(0, 1), verbose=False,
+                    keep_samples=False, swaps=True)
+        Mo = tr['mon'][:, sw // 10:, :]
+        for i in range(2):
+            on = (Mo[:, :, i] > 0).astype(float)
+            pr = on.mean()
+            if on.std() == 0:
+                zp = 0.0 if on.size * min(p_on[i], 1 - p_on[i]) < 5 else np.inf
+            else:
+                zp = (pr - p_on[i]) / np.sqrt(max(p_on[i] * (1 - p_on[i]), 1e-12) / ess(on))
+            uu = np.log10(Mo[:, :, i][Mo[:, :, i] > 0])
+            zu = (uu.mean() - e_u[i]) / (uu.std() / np.sqrt(max(1.0, ess(on) * pr)))
+            ok &= abs(zp) < 4 and abs(zu) < 4
+            print(f'   threads {th}: rate {i}: P(on) {pr:.4f} (exact {p_on[i]:.4f}, z {zp:+.2f}); E[log10 m | on] '
+                  f'{uu.mean():.4f} (exact {e_u[i]:.4f}, z {zu:+.2f})')
+        for q, nm in enumerate(tr['group_names']):
+            wq = tr['group_w'][:, sw // 10:, q]
+            zw = (wq.mean() - e_w[q]) / (wq.std() / np.sqrt(max(1.0, ess(wq))))
+            ok &= abs(zw) < 4
+            print(f'   threads {th}: {nm} weight E[w] {wq.mean():.4f} (exact {e_w[q]:.4f}, z {zw:+.2f})')
+        mm_ = Mo.reshape(-1, 2)
+        yp_ = mm_ @ cp
+        cur_ = 2.0 * _pm_f_np(pmr, np.zeros(len(yp_), np.int64), np.log(yp_))
+        ok_m = bool(np.allclose(cur_, tr['paleo_misfit'][:, sw // 10:].ravel(), rtol=1e-6, atol=1e-8)
+                    and np.allclose(tr['group_misfit'][:, sw // 10:, list(tr['group_names']).index('paleo')].ravel(), cur_,
+                                    rtol=1e-6, atol=1e-8))
+        ok &= ok_m
+        print(f'   threads {th}: misfits recorded unweighted: ' + ('yes' if ok_m else 'NO'))
+    print('SELFTEST (learned group weights)', 'PASSED' if ok else 'FAILED')
+    return bool(ok)
+
+
 def selftest_band(backends=('c', 'numpy')):
     """The band (--band), positivity (--positive), the MFD's monotonicity (--mfd-monotonic, two rates in two bins,
     against the exact answer with m1 > m0 forbidden) and the plate rate (--plate-rate, a row of both signs kept between
@@ -5550,20 +5912,56 @@ def group_weights(P, mode, slip_block='S', bins_block='MFD'):
     tot = sum(n_ for _, n_ in grp.values())
     w = {g_: tot / (len(grp) * n_) for g_, (_, n_) in grp.items()}
     row = np.ones(P['G'].shape[0])
+    row_group = np.full(P['G'].shape[0], '', dtype=object)   # each row's group (DATATYPES_EQUAL 'learned')
     blk = np.asarray(P['block'])
     for g_, (i_, _) in grp.items():
         row[np.isin(blk, i_)] = w[g_]
-    return dict(w=w, n={g_: n_ for g_, (_, n_) in grp.items()}, row=row)
+        row_group[np.isin(blk, i_)] = g_
+    return dict(w=w, n={g_: n_ for g_, (_, n_) in grp.items()}, row=row, row_group=row_group)
 
 
-def mjoint_build(T, P, rows, orig, tau_dec, width, K, n_b=481, n_l=801, w=1.0):
+def vc_spec(T, P, GL, pm_rows, mf_rows, a):
+    """DATATYPES_EQUAL 'learned': each group's data rows (the summed slip rates' rows with the slip rates', which their
+    tables carry), its expected misfit as fitted if its uncertainties are right (the fit check's parts: a Gaussian
+    measurement's 1; each slip section's exact density's mean, each paleo site's and MFD bin's curve's; the summed slip
+    rates' own; with --mfd-gr-tau the bins' NB), and each curve table's group (the paleo sites', then the bins')."""
+    blk = np.asarray(P['block'])
+    rows, E = {}, {}
+    for g_ in GL['w']:
+        rows[g_] = np.flatnonzero(GL['row_group'] == g_) if 'row_group' in GL else None
+    E = {g_: float(GL['n'][g_]) for g_ in GL['w']}
+    sp_ = getattr(T, 'split', None)
+    if 'slip' in E and sp_ is not None and 'exact_moments' in sp_:
+        Ee_, _, t2_, _ = sp_['exact_moments']
+        E['slip'] += Ee_ - t2_
+    if 'slip' in E and T.slip_sum is not None:
+        E['slip'] += float(T.slip_sum['expect'])
+        rows['slip'] = np.r_[rows['slip'], np.arange(T.n_bal, T.n_fit)]
+    if 'paleo' in E and pm_rows is not None:
+        E['paleo'] += float(np.sum(T.lw['PM']['E'])) - len(pm_rows)
+    if 'mfd' in E and mf_rows is not None and a.mfd_misfit == 'pdf':
+        E['mfd'] += float(np.sum(T.lw['MF']['E'])) - len(mf_rows)
+    pm_tg = None
+    PM = None if T.lw is None else T.lw.get('PM')
+    if PM is not None:
+        nt = len(PM['V0'])
+        n_p = 0 if pm_rows is None else len(pm_rows)
+        pm_tg = np.r_[np.full(n_p, VC_GROUPS.index('paleo')), np.full(nt - n_p, VC_GROUPS.index('mfd'))].astype(np.int64)
+    return dict(rows=rows, E=E, pm_tg=pm_tg)
+
+
+def mjoint_build(T, P, rows, orig, tau_dec, width, K, n_b=481, n_l=801, w=1.0, per='unit'):
     """--mfd-gr-tau (MFD_GR_TAU): the bins scored jointly about each draw's G-R curve. b and the level L = ln(s m / m_mid)
     are each chain's hyperparameters, under their MFD_GR priors (mfd_gr.b_logpdf, level_logpdf); the draw's curve over the
     bins' targets is exp(L + shape(b)) (mfd_gr.joint_grid, saved with the problem by cleaning), and the residual rho = lam -
     ln dy - L - shape(b) (lam = ln of each bin's prediction, dy its target, in its row's units) is scored by
-    S = sum_p (rho_{a+1} - rho_a)^2 / tau^2 + (mean rho)^2 / tau^2 (tau = tau_dec x ln 10; tau_dec the shape's tolerance in
-    decades per step, the user's MFD_GR_TAU): the steps' departures from the curve's, and the bins' mean level tied to it
-    within one step's tolerance, so that the level and tilt are all b's and the level's (none of them the residual's). S is
+    S = sum_p (rho_{a+1} - rho_a)^2 / tau_s^2 + (mean rho)^2 / tau_m^2: the steps' departures from the curve's, and the
+    bins' mean level tied to it, so that the level and tilt are all b's and the level's (none of them the residual's).
+    per 'unit' (since 2026-11-26, the user's choice): tau_dec, the user's MFD_GR_TAU, is a random walk's sd in log10 rate
+    per sqrt(unit of magnitude), so each step of width dm has tau_s = tau_dec sqrt(dm) and the mean level tau_m = tau_dec
+    (both x ln 10), and the term does not depend on how finely the bins cut the MFD; per 'step' (before): tau_s = tau_m =
+    tau_dec, decades a step. w: the bins' weight (DATATYPES_EQUAL 'fixed'; 1 with 'learned', each chain's own weight
+    applied to the kernel's copy, vc_apply). S is
     the MFD's misfit on chi2's scale (rank NB: near NB if the residuals scatter as tau says); in the kernel it is the step
     term's quadratic form with A = Q fixed and c = Q (ln dy + L + shape(b)) each chain's own, updated as b and L are
     drawn (mjoint_update). The bins' own PDFs are not used, so the catalogue's information enters once, as b's and the
@@ -5575,8 +5973,12 @@ def mjoint_build(T, P, rows, orig, tau_dec, width, K, n_b=481, n_l=801, w=1.0):
     ms = mstep_build(T, rows, orig, tau_dec / width, width)
     if len(ms['pairs']) != len(rows) - 1:
         raise SystemExit('--mfd-gr-tau: the magnitude bins must be contiguous')
-    nb_, tau = len(rows), tau_dec * LN10
-    Q = (ms['D'].T @ ms['D'] / tau ** 2 + np.ones((nb_, nb_)) / (nb_ ** 2 * tau ** 2)) * float(w)   # DATATYPES_EQUAL' w
+    if per not in ('unit', 'step'):
+        raise SystemExit(f'--mfd-gr-tau-per {per!r}: unit or step')
+    nb_ = len(rows)
+    ts_dec, tm_dec = (tau_dec * math.sqrt(width), tau_dec) if per == 'unit' else (tau_dec, tau_dec)
+    tau, tau_m = ts_dec * LN10, tm_dec * LN10
+    Q = (ms['D'].T @ ms['D'] / tau ** 2 + np.ones((nb_, nb_)) / (nb_ ** 2 * tau_m ** 2)) * float(w)   # DATATYPES_EQUAL' w
     knobs = mg.parse_knobs(P['mfd_gr'])
     bg0 = np.asarray(P['mfd_gr_bgrid'], float)
     sh0 = np.asarray(P['mfd_gr_shape'], float)[rows]
@@ -5590,6 +5992,7 @@ def mjoint_build(T, P, rows, orig, tau_dec, width, K, n_b=481, n_l=801, w=1.0):
     lpv, v_lo, v_hi, m_c = mg.level_logpdf(knobs)
     lg = np.linspace(v_lo, v_hi, n_l) - math.log(m_c)
     ms.update(A=np.ascontiguousarray(Q), c=np.zeros((K, nb_)), joint=True, tau=tau, tau_dec=float(tau_dec), Q=Q,
+              tau_step=float(ts_dec), tau_mean=float(tm_dec), per=per,
               lnd=np.log(ms['dy']), shape=sh, bgrid=bg, lgrid=lg, lpb=np.asarray(mg.b_logpdf(knobs, bg), float),
               lpl=np.asarray(lpv(lg + math.log(m_c)), float), QG=Q @ sh, GQG=np.sum(sh * (Q @ sh), 0),
               oQG=Q.sum(0) @ sh, Q1=Q.sum(1), oQo=float(Q.sum()), knobs=knobs, m_c=float(m_c),
@@ -5603,7 +6006,9 @@ def mjoint_update(ms, R, g, chains=None):
     """--mfd-gr-tau: each chain's b and level drawn exactly from their conditional given its bins' predictions (on the
     grids of b and L: prior x exp(-S / 2)), and the chain's c in the kernel's step term set to its new curve."""
     R = np.atleast_2d(R)
+    wk_ = ms.get('wk')                                   # DATATYPES_EQUAL 'learned': each chain's MFD weight on S
     for k in (range(R.shape[0]) if chains is None else chains):
+        wk = 1.0 if wk_ is None else float(wk_[k])
         with np.errstate(divide='ignore'):
             u = np.log(R[k, ms['row']] + ms['dy']) - ms['lnd']
         if not np.all(np.isfinite(u)):
@@ -5611,14 +6016,14 @@ def mjoint_update(ms, R, g, chains=None):
         a_ = u @ ms['QG']
         s1 = float(u @ ms['Q1'])
         L = ms['lgrid']
-        lp = (ms['lpb'] + 0.5 * (2.0 * a_ - ms['GQG']))[:, None] + ms['lpl'][None, :] \
-            + 0.5 * (2.0 * L[None, :] * (s1 - ms['oQG'][:, None]) - L[None, :] ** 2 * ms['oQo'])
+        lp = (ms['lpb'] + 0.5 * wk * (2.0 * a_ - ms['GQG']))[:, None] + ms['lpl'][None, :] \
+            + 0.5 * wk * (2.0 * L[None, :] * (s1 - ms['oQG'][:, None]) - L[None, :] ** 2 * ms['oQo'])
         w = np.exp(lp - lp.max()).ravel()
         j = int(np.searchsorted(np.cumsum(w), g.random() * w.sum()))
         i_, l_ = divmod(min(j, w.size - 1), len(L))
         ms['ib'][k], ms['il'][k] = i_, l_
         ms['theta'][k] = ms['bgrid'][i_], L[l_]
-        ms['c'][k] = ms['Q'] @ (ms['lnd'] + L[l_] + ms['shape'][:, i_])
+        ms['c'][k] = wk * (ms['Q'] @ (ms['lnd'] + L[l_] + ms['shape'][:, i_]))
 
 
 def mjoint_value(ms, R):
@@ -5825,17 +6230,26 @@ def main():
     ap.add_argument('--all-positive', action='store_true',
                     help='every slip-rate, paleo and MFD prediction kept above zero (the notebook always), through the '
                          'per-group limits')
-    ap.add_argument('--group-weights', default=None, choices=['equal'],
-                    help='DATATYPES_EQUAL: weight each data group\'s log likelihood so that the slip rates (with the summed '
-                         'slip rates), the MFD bins and the paleo rates count equally: each as a third of their effective '
-                         'measurements in all (the fit check\'s counts); chi2 as fitted and every group\'s misfit are '
+    ap.add_argument('--group-weights', default=None, choices=['equal', 'learned'],
+                    help='DATATYPES_EQUAL: weight each data group\'s log likelihood. equal (DATATYPES_EQUAL \'fixed\'): so '
+                         'that the slip rates (with the summed slip rates), the MFD bins and the paleo rates count equally, '
+                         'each as a third of their effective measurements in all (the fit check\'s counts). learned '
+                         '(\'learned\', since 2026-11-26): each chain draws each group\'s weight w with the rates, Jeffreys\' '
+                         'prior, w ~ Gamma(E / 2, rate chi2 / 2) at every recorded draw (E the group\'s expected misfit if '
+                         'its uncertainties are right; Fukuda & Johnson 2010\'s variance components), so each group settles '
+                         'where its misfit matches its uncertainties; with --mfd-gr-tau the bins\' weight scales the G-R '
+                         'term, its tolerance in effect TAU / sqrt(w). chi2 as fitted and every group\'s misfit are '
                          'recorded unweighted')
     ap.add_argument('--mfd-gr-tau', type=float, default=None, metavar='TAU',
                     help='MFD_GR_TAU, with --mfd-misfit pdf (MFD_GR): the bins scored jointly about each draw\'s G-R curve, '
                          'its b and level (ln of the N scaling times the magnitude-uncertainty factor) each chain\'s '
                          'hyperparameters under their MFD_GR priors, in place of each bin\'s own PDF; each pair of neighbouring '
                          'bins\' step in log10 total may depart from the curve\'s by about TAU decades, and their mean level from '
-                         'it by about TAU (0.025: about 6%% a step)')
+                         'it by about TAU; TAU per sqrt(unit of magnitude) with --mfd-gr-tau-per unit (the default since '
+                         '2026-11-26: a random walk in log10 rate, each step of width dm within TAU sqrt(dm), so the term does '
+                         'not depend on the binning; 0.08: about 0.025 a 0.1 step), decades a step with step (before)')
+    ap.add_argument('--mfd-gr-tau-per', choices=('unit', 'step'), default='unit',
+                    help='--mfd-gr-tau\'s units: per sqrt(unit M) (default) or per step (runs before 2026-11-26)')
     ap.add_argument('--mfd-monotonic', action='store_true',
                     help='with --bins-block\'s magnitude bins: in every draw, wherever a bin\'s target is not above the next '
                          'lower bin\'s (neighbouring bins, counted up from --lowest-bin in steps of --bin-width; a bin '
@@ -5973,6 +6387,7 @@ def main():
         ok &= selftest_exact(collapse=True, off_bounds=False)
         ok &= selftest_sum_pdf()
         ok &= selftest_groupweights()
+        ok &= selftest_learned()
         ok &= selftest_crossswap()
         ok &= selftest_crossswap(collapse=True, swap_frac=0.5)
         ok &= selftest_collapse()
@@ -5987,6 +6402,7 @@ def main():
         ok &= selftest_fold()
         ok &= selftest_splitmerge('gauss')
         ok &= selftest_splitmerge('curve')
+        ok &= selftest_splitmerge('mfdterm')
         ok &= selftest_splitmerge_counts()
         sys.exit(0 if ok else 1)
     kept = (a.sweeps - a.burn) // a.thin
@@ -5996,8 +6412,23 @@ def main():
     report_to(a.out + '_log.txt')                        # everything printed below is also kept with the run
     P = load_problem(a.problem)
     n = P['G'].shape[1]
-    GW = group_weights(P, a.group_weights, a.slip_block, a.bins_block) if a.group_weights else None   # DATATYPES_EQUAL
-    gw = (lambda g_: 1.0) if GW is None else (lambda g_: GW['w'].get(g_, 1.0))
+    GW = group_weights(P, a.group_weights, a.slip_block, a.bins_block) if a.group_weights == 'equal' else None   # DATATYPES_EQUAL
+    GL = group_weights(P, 'equal', a.slip_block, a.bins_block) if a.group_weights == 'learned' else None   # 'learned': the
+    gw = (lambda g_: 1.0) if GW is None else (lambda g_: GW['w'].get(g_, 1.0))                              # groups alone
+    if GL is not None:
+        if a.backend != 'c':
+            raise SystemExit('--group-weights learned is implemented in the C kernel only (--backend c)')
+        for bad_, why_ in ((a.down_the_middle, '--down-the-middle'), (a.transfers, '--transfers'),
+                           (a.mfd_step_sd is not None, '--mfd-step-sd'),
+                           (a.slip_misfit not in ('exact', 'split'), f'--slip-misfit {a.slip_misfit} (its log part)'),
+                           (a.mfd_misfit not in ('pdf', 'gaussian'), f'--mfd-misfit {a.mfd_misfit} (its log part)'),
+                           (a.slip_sum and a.slip_misfit != 'exact', '--slip-sum without --slip-misfit exact (folded rows)')):
+            if bad_:
+                raise SystemExit(f'--group-weights learned is not implemented with {why_}')
+        print('group weights (--group-weights learned): each chain draws each data group\'s weight on its log likelihood '
+              '(' + ', '.join(f'{g_} {GL["n"][g_]:.1f} measurements' for g_ in GL['w']) + '; the summed slip rates with the '
+              'slip rates) at every recorded draw, given the group\'s misfit: Jeffreys\' prior, w ~ Gamma(E / 2, rate '
+              'chi2 / 2); every weight starts at 1; chi2 as fitted and each group\'s misfit recorded unweighted')
     if GW is not None:
         print('group weights (--group-weights equal): each data group\'s log likelihood weighted so that the groups count '
               'equally, ' + ', '.join(f'{g_} {GW["n"][g_]:.1f} measurements x {GW["w"][g_]:.3f}' for g_ in GW['w'])
@@ -6686,10 +7117,10 @@ def main():
         if a.backend != 'c':
             raise SystemExit('--mfd-gr-tau is implemented in the C kernel only (--backend c)')
         if not a.mfd_gr_tau > 0:
-            raise SystemExit(f'--mfd-gr-tau {a.mfd_gr_tau:g}: give a tolerance above 0 (decades a step)')
+            raise SystemExit(f'--mfd-gr-tau {a.mfd_gr_tau:g}: give a tolerance above 0 (decades)')
         from cru_common import magnitude_bins
         rows_ms, R_ms, orig_ms, _ = magnitude_bins(P, a.bins_block, a.lowest_bin, a.bin_width)
-        T.mstep = mjoint_build(T, P, rows_ms, orig_ms, a.mfd_gr_tau, a.bin_width, a.chains, w=gw('mfd'))
+        T.mstep = mjoint_build(T, P, rows_ms, orig_ms, a.mfd_gr_tau, a.bin_width, a.chains, w=gw('mfd'), per=a.mfd_gr_tau_per)
         T.lw['PM']['I'][mf_rows] = -1              # the bins' own PDFs out of the likelihood: the curve scores them
         MF_ = T.lw['MF']
         MF_['joint'], MF_['E'], MF_['V'] = True, np.ones(len(mf_rows)), np.full(len(mf_rows), 2.0)   # S ~ chi2 with NB dof
@@ -6702,8 +7133,12 @@ def main():
               f'{kn_["b"][0]:g}/{kn_["b"][1]:g}/{kn_["b"][2]:g}, 10/50/90%) and the level ln(s m) (s the N scaling, 2-sigma '
               f'{kn_["s"][0]:g}-{kn_["s"][1]:g}; m ' + ('none' if kn_['m'] is None else '/'.join(f'{v:g}' for v in kn_['m']))
               + f') each sweep, exactly on grids of {len(ms_["bgrid"])} x {len(ms_["lgrid"])}; the {len(rows_ms)} bins score '
-              f'against the draw\'s G-R curve (NZSHM22\'s partitioning), each step within {a.mfd_gr_tau:g} decades of the '
-              f'curve\'s ({100 * (10 ** a.mfd_gr_tau - 1):.1f}%) and the mean level within {a.mfd_gr_tau:g}, in place of each bin\'s '
+              f'against the draw\'s G-R curve (NZSHM22\'s partitioning), '
+              + (f'departing from it as a random walk in log10 rate of sd {a.mfd_gr_tau:g} decades per sqrt(unit M): each '
+                 f'{a.bin_width:g} step within {ms_["tau_step"]:.4f} decades of the curve\'s ({100 * (10 ** ms_["tau_step"] - 1):.1f}%) '
+                 if ms_['per'] == 'unit' else
+                 f'each step within {a.mfd_gr_tau:g} decades of the curve\'s ({100 * (10 ** a.mfd_gr_tau - 1):.1f}%) ')
+              + f'and the mean level within {ms_["tau_mean"]:g}, in place of each bin\'s '
               f'own PDF (the MFD misfit, in chi2 as fitted; near {len(rows_ms)} if the bins scatter so); the start\'s '
               f'{np.median(s0):.1f} (median over the chains), b {np.median(ms_["theta"][:, 0]):.3f}, s m '
               f'{ms_["m_c"] * np.exp(np.median(ms_["theta"][:, 1])):.3f}')
@@ -6808,6 +7243,10 @@ def main():
             print(f'fit check as fitted: a draw\'s chi2 as the likelihood scores it should be near {m_:.0f} +- {np.sqrt(v_):.0f} if the '
                   f'uncertainties are right (each group\'s misfit\'s own mean and variance: ' + '; '.join(parts_)
                   + f'; cleaning\'s, for the Gaussians: {float(fe_[0]):.0f} +- {float(fe_[1]):.0f})')
+    if GL is not None:                             # DATATYPES_EQUAL 'learned': each group's rows and expected misfit
+        T.vc_spec = vc_spec(T, P, GL, pm_rows, mf_rows, a)
+        print('learned group weights: each group\'s expected misfit E (its Gamma\'s shape is E / 2): '
+              + ', '.join(f'{g_} {e_:.1f}' for g_, e_ in T.vc_spec['E'].items()))
     if a.sbc_prior or a.sbc_truth:                 # sbc.py's simulation-based calibration
         if a.sbc_prior and a.sbc_truth:
             raise SystemExit('--sbc-prior and --sbc-truth: give one')

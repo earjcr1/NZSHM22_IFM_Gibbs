@@ -90,6 +90,10 @@ def main():
                     help='MFD_GR_TAU (the run scores the bins jointly about a G-R curve): each prior draw\'s bins scaled '
                          'to a G-R curve drawn from MFD_GR\'s priors on b and the level, times a residual of steps of TAU '
                          'decades (mean 0), in place of each bin\'s own over-dispersed factor')
+    ap.add_argument('--mfd-gr-tau-per', choices=('unit', 'step'), default='unit',
+                    help='--mfd-gr-tau\'s units, as gibbs.py takes them: per sqrt(unit M) (default; each step TAU sqrt(bin '
+                         'width)) or per step')
+    ap.add_argument('--bin-width', type=float, default=0.1, help='the magnitude bins\' width (default 0.1)')
     ap.add_argument('--out', default=None, help='the starts (default starts.npy next to --problem)')
     ap.add_argument('--fit-args', nargs='*', default=[], help='(last) best_fit_as_fitted.py\'s arguments for the polish')
     a = ap.parse_args(argv)
@@ -129,7 +133,7 @@ def main():
             lpv, v_lo, v_hi, _ = mg.level_logpdf(kn_)
             vgr = np.linspace(v_lo, v_hi, 4001)
             pv = np.exp(lpv(vgr) - np.max(lpv(vgr)))
-            tau_ln = a.mfd_gr_tau * np.log(10.0)
+            tau_ln = a.mfd_gr_tau * np.log(10.0) * (np.sqrt(a.bin_width) if a.mfd_gr_tau_per == 'unit' else 1.0)   # a step's
         streams = np.random.SeedSequence([a.seed, 7]).spawn(n_prior)
 
         def prior_draw(q, attempt=0):              # attempt 0: the streams as before; a redraw: its own stream
