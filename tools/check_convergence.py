@@ -122,6 +122,11 @@ def convergence(name, floor, stats):
         cb, cl = z['mfd_gr_b'][:, w:], z['mfd_gr_level'][:, w:]
         row.update(ess_mfd_curve=float(min(ess(cb), ess(cl))),
                    rhat_mfd_curve=max(float(split_rhat(cb[:, :, None])[0]), float(split_rhat(cl[:, :, None])[0])))
+    if 'group_w' in z:                    # DATATYPES_EQUAL 'learned': each data group's weight, each chain's hyperparameter
+        gw_ = z['group_w'][:, w:, :]
+        row.update(ess_weights=float(min(ess(gw_[..., q]) for q in range(gw_.shape[2]))),
+                   rhat_weights=float(np.nanmax(split_rhat(gw_))),
+                   weights={str(n_): float(gw_[..., q].mean()) for q, n_ in enumerate(z['group_names'])})
     return row
 
 
@@ -259,6 +264,12 @@ def main():
             if r['rhat_mfd_curve'] >= rhat_sum:
                 why.append(f"R-hat of the MFD curve's b or level {r['rhat_mfd_curve']:.4f} (below {rhat_sum} needed)")
                 modes = True
+        if 'ess_weights' in r:            # DATATYPES_EQUAL 'learned': the data groups' weights, as the fractions on
+            if r['rhat_weights'] >= rhat_sum:
+                why.append(f"R-hat of a data group's learned weight {r['rhat_weights']:.4f} (below {rhat_sum} needed)")
+                modes = True
+            if r['ess_weights'] < need_sum / 5:
+                why.append(f"each data group's learned weight needs {need_sum / 5:,.0f} effective draws (fewest {r['ess_weights']:,.0f})")
         if 'on' in r:
             if max(r['rhat_on'], r['worst_rhat_pi']) >= 1.01:
                 why.append(f"R-hat of the ruptures on or of a bin's fraction on {max(r['rhat_on'], r['worst_rhat_pi']):.4f} (below 1.01 needed)")

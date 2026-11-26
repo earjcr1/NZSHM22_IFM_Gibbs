@@ -61,7 +61,9 @@ def main():
         raise SystemExit(f'--ruptures {a.ruptures}: no OpenSHA rupture set there')
     z0 = np.load(a.runs[0] if a.runs[0].endswith('.npz') else a.runs[0] + '.npz', allow_pickle=True)
     if 'paleo_rows' not in z0.files:
-        raise SystemExit(f'{a.runs[0]}: no paleo rows recorded (paleo_rows): run with a paleo misfit')
+        print(f'{a.runs[0]}: no paleo rows recorded (paleo_rows; a run with the Gaussian paleo misfit, MISFIT_PALEO '
+              "'rate'): the paleo-site map skipped")
+        return
     rows = np.asarray(z0['paleo_rows'])
     d = np.asarray(P['d'], float)[rows]
     rsc = np.asarray(P['row_scale'], float)[rows]

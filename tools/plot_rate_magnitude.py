@@ -69,7 +69,7 @@ from scipy.stats import spearmanr
 
 from cru_common import (best_fit_rates, darker, draw_xs, FIG_MAX_DRAWS, kept_draws, kept_predictions, legend_above, legend_height,
                         load_problem, magnitude_bins, reference_list, REF_OFFSETS, run_predictions, run_config, figure_settings, settings_lines,
-                        gr_curves, gr_joint_misfit, gr_run_draws)
+                        gr_curves, gr_joint_misfit, gr_run_draws, gr_tau_label)
 
 SURFACE, INK, INK2, MUTED, GRID, AXIS, BAND = '#fcfcfb', '#0b0b0b', '#52514e', '#898781', '#e1e0d9', '#c3c2b7', '#ebeae5'
 BLUE, ORANGE = '#0060c0', '#0060c0'          # the ruptures and the bin totals, one blue, rgb(0, 96, 192) (the user's choice,
@@ -242,7 +242,7 @@ def main():
                 grq = dict(q=np.percentile(gr_curves(P, rows, b_d, l_d), [16, 50, 84], axis=0), tau=tau_d,
                            b_med=float(np.median(b_d)), l_med=float(np.median(l_d)),
                            b=np.percentile(b_d, [5, 50, 95]), sm=np.percentile(np.exp(l_d), [5, 50, 95]))
-                head.append(f'{label or path}: the drawn G-R curves (MFD_GR_TAU {tau_d:g}): b {grq["b"][1]:.3f} '
+                head.append(f'{label or path}: the drawn G-R curves (MFD_GR_TAU {gr_tau_label(tau_d)}): b {grq["b"][1]:.3f} '
                             f'(5-95% {grq["b"][0]:.3f}-{grq["b"][2]:.3f}), s m {grq["sm"][1]:.3f} ({grq["sm"][0]:.3f}-'
                             f'{grq["sm"][2]:.3f}); per bin, the curve\'s median over its target: '
                             + ' '.join(f'{v:.2f}' for v in grq['q'][1] / R))
@@ -260,7 +260,7 @@ def main():
         if D.get('gr') is not None:                  # of the draws' median b and level (the reference's about the same)
             gq_ = D['gr']
             sj = lambda m_: float(gr_joint_misfit(P, rows, Gr[rows] @ m_, gq_['b_med'], gq_['l_med'], gq_['tau']))
-            D['chi2'] = f'its misfit about the drawn G-R curves\' median (MFD_GR_TAU {gq_["tau"]:g}) {sj(D["m"]):.1f}'
+            D['chi2'] = f'its misfit about the drawn G-R curves\' median (MFD_GR_TAU {gr_tau_label(gq_["tau"])}) {sj(D["m"]):.1f}'
             for ref in refs:
                 ref['chi2'] = f'its misfit about the same curve {sj(ref["m"]):.1f}'
     settings = figure_settings(a.config, a.problem, ' / '.join(D['model'] or 'posterior mean' for D in data))   # every

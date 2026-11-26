@@ -171,6 +171,16 @@ check(all(t_ not in src['gibbs.py'] for t_ in ('selftest_linear', 'selftest_half
       and "'halfway', 'linear', 'logbox'" in src['gibbs.py'],
       "the single log-box, the per-bin boxes (binbox, binbox-floor, binbox-theta), the halfway and the linear priors removed "
       "(2026-11-23, the user's request; gibbs.py --prior refuses them by name)")
+_RETIRED = src['run_config.py'][src['run_config.py'].index('\nRETIRED = dict('):]
+_RETIRED = _RETIRED[:_RETIRED.index(')\n') + 2]
+
+
+def retired(name, value):
+    """A setting retired from the notebook on 2026-11-27 (the user's request): not in the configuration cell, off in
+    run_config.RETIRED, and so still recorded and passed on from there."""
+    return not re.search(rf'^{name} = ', cells[0][1], re.M) and f'{name}={value}' in _RETIRED
+
+
 _cfg_keys = re.findall(r'(\w+)=', STEPS[STEPS.index("g['CONFIG'] = dict("):STEPS.index("g['CONFIG'].update(more)")])
 check(re.findall(r"^DOWN_THE_MIDDLE = ('[\w-]+'|\w+)", src['run_config.py'], re.M) == ['False'] and 'down_the_middle' in _cfg_keys
       and not re.search(r'^DOWN_THE_MIDDLE = ', cells[0][1], re.M)
@@ -190,11 +200,11 @@ check(not re.findall(r'^SLIP_BAND = ', cells[0][1], re.M) and 'slip_band' not in
       'notebook: no SLIP_BAND since 2026-11-10; every slip-rate, paleo and MFD prediction kept above zero (gibbs.py '
       '--all-positive, Target.set_groups; the factor band, --band, --slip-band and --paleo-band, removed 2026-11-23), with the '
       'limits\' exact test (selftest_band) in both self-test sets and set_groups checked against set_positive and set_band')
-check(re.findall(r'^MFD_MONOTONIC = (\S+)', cells[0][1], re.M) == ['True'] and 'mfd_monotonic' in _cfg_keys
+check(retired('MFD_MONOTONIC', False) and 'mfd_monotonic' in _cfg_keys
       and any("a += ['--mfd-monotonic']" in c for c in [NBALL]) and not any('MFD_RISE_SD' in c for c in [NBALL])
       and "'--mfd-monotonic'" in src['gibbs.py'] and "a.transfers, a.positive, a.mfd_step_sd, a.mfd_rise_sd = None, False, None, 0.89" in src['gibbs.py']
       and "'monotonicity')" in src['gibbs.py'].split('\ndef selftest_band')[1].split('\ndef ')[0],
-      'notebook MFD_MONOTONIC = True (on since the user\'s commit 90b520a, 2026-11-24; off by default from 2026-11-09, True from '
+      'MFD_MONOTONIC off, out of the notebook since 2026-11-27 (run_config.RETIRED, the user\'s request; before: on since the user\'s commit 90b520a, 2026-11-24; off by default from 2026-11-09, True from '
       'November 10th, out of the notebook from November 4th), '
       'recorded and passed to gibbs.py --mfd-monotonic (a rising target\'s rise capped at --mfd-rise-sd 0.89 sd), with its '
       'exact test in the band\'s self-test')
@@ -234,38 +244,38 @@ check(re.findall(r'^MFD_GR = (\S+)', cells[0][1], re.M) == ['True']
       '1 / 3.92/3.40 / 1 + 2(3.92/3.40 - 1), three branches of equal weight, mfd_gr.MAGUNCERT); the prior\'s soft top from each bin\'s 84% point (mfd_pdf_q84); recorded, passed to preliminaries.py --mfd-gr, the bins then --mfd-misfit pdf in gibbs.py and '
       'best_fit_as_fitted.py (the paleo curves\' tables, paleo_misfit.curve_tables), with its exact test (selftest_mfdpdf) '
       'in the full set; block_fit.py scores the bins by their curves')
-check(re.findall(r'^PLATE_RATE = (\S+)', cells[0][1], re.M) == ['True'] and 'plate_rate' in _cfg_keys
+check(retired('PLATE_RATE', False) and 'plate_rate' in _cfg_keys
       and "g['PLATE_LIMITS'] = f\"{g['SLIP_RATE_FACTOR']:g}\" if g['PLATE_RATE'] else None" in STEPS
       and any("a += ['--plate-rate', g['PLATE_LIMITS']]" in c for c in [NBALL])
       and "'--plate-rate'" in src['gibbs.py']
       and 'from plate_rate import describe_limits, describe_plate, parse_limits, plate_rows' in src['gibbs.py']
       and "'the plate rate')" in src['gibbs.py'].split('\ndef selftest_band')[1].split('\ndef ')[0]
-      and any("sh('plate_rate.py', _rd, '--run', results_dir()" in c and "'--limits', PLATE_LIMITS" in c for c in [NBALL])
+      and "sh('plate_rate.py', _rd, '--run', results_dir(), '--problem', 'cru_clean.npz', *plate_rate_args())" in NBALL and "(['--limits', g['PLATE_LIMITS']] if g['PLATE_RATE'] else [])" in STEPS
       and "'--limits'" in src['plate_rate.py']
       and '\ndef check_problem(' in src['plate_rate.py'] and '\ndef plate_rows(' in src['plate_rate.py'],
-      'notebook PLATE_RATE = True (back on November 10th, 2026, as a hard upper bound at SLIP_RATE_FACTOR on each strip\'s '
+      'PLATE_RATE off, out of the notebook since 2026-11-27 (run_config.RETIRED; the report plate_rate.py still runs, plate_rate_args; before: True, back on November 10th, 2026, as a hard upper bound at SLIP_RATE_FACTOR on each strip\'s '
       'share of the plate rate), recorded and passed to gibbs.py --plate-rate with --rupture-set (rows from plate_rate.py on '
       'the --cross-sections strips) and to plate_rate.py --limits, with its exact test in the band\'s self-test')
-check(re.findall(r'^CROSS_SECTIONS = (\S+)', cells[0][1], re.M) == ["'all'"] and 'cross_sections' in _cfg_keys
+check(retired('CROSS_SECTIONS', "'all'") and 'cross_sections' in _cfg_keys
       and any("if g['SLIP_SUM'] or g['PLATE_RATE']:" in c and "a += ['--cross-sections', g['CROSS_SECTIONS']]" in c for c in [NBALL])
       and "'--cross-sections', default='all', choices=['all', 'between']" in src['gibbs.py']
       and "'--cross-sections', default='all', choices=['all', 'between']" in src['plate_rate.py']
       and '\ndef cross_sections(' in src['plate_rate.py'],
-      'notebook CROSS_SECTIONS = \'all\' (again since 2026-11-27, the user\'s choice: \'between\' left the SW Alpine Fault out of every '
+      'CROSS_SECTIONS \'all\', out of the notebook since 2026-11-27 (run_config.RETIRED; before: notebook CROSS_SECTIONS = \'all\' (again since 2026-11-27, the user\'s choice: \'between\' left the SW Alpine Fault out of every '
       'strip; \'between\' from the user\'s commit 90b520a, 2026-11-24, \'all\' before; a notebook setting '
       'again since 2026-11-24, the user\'s request; gibbs.py\'s and plate_rate.py\'s default stays \'all\'), recorded and passed with SLIP_SUM: its strips (plate_rate.py\'s cross_sections; '
       'PLATE_RATE\'s cap on every strip whatever it is)')
-check(re.findall(r'^SLIP_SUM = (\S+)', cells[0][1], re.M) == ['True'] and 'slip_sum' in _cfg_keys
+check(retired('SLIP_SUM', False) and 'slip_sum' in _cfg_keys
       and "'--slip-sum', action='store_true'" in src['gibbs.py']
       and 'from plate_rate import describe_slip_sum, slip_sum_rows' in src['gibbs.py']
       and "summed slip rates\\' term recorded apart" in src['gibbs.py'].split('\ndef selftest_balance')[1].split('\ndef ')[0]
       and '\ndef slip_sum_rows(' in src['plate_rate.py'] and 'SLIP_SUM_L0 = 8.5 ' in src['plate_rate.py']
       and "Wc = W * cs['proj'][None, :]" in src['plate_rate.py']
       and argdefault(trees['gibbs.py'], '--slip-sum-l0') == 8.5
-      and re.findall(r'^SLIP_SUM_L0 = (\S+)', cells[0][1], re.M) == ['100'] and 'slip_sum_l0' in _cfg_keys
+      and retired('SLIP_SUM_L0', 100) and 'slip_sum_l0' in _cfg_keys
       and any("a += ['--slip-sum', '--slip-sum-l0', g['SLIP_SUM_L0'], '--slip-sum-weights', 'crossings']" in c for c in [NBALL])
-      and any("'--cross-sections', CROSS_SECTIONS, '--slip-sum-l0', SLIP_SUM_L0" in c for c in [NBALL]),
-      'notebook SLIP_SUM = True (on by default since 2026-11-09; off 2026-11-05 to 11-09) and SLIP_SUM_L0 = 100 (km; 8.5, the '
+      and "'--cross-sections', g['CROSS_SECTIONS'], '--slip-sum-l0', g['SLIP_SUM_L0']" in STEPS,
+      'SLIP_SUM off and SLIP_SUM_L0 100, out of the notebook since 2026-11-27 (run_config.RETIRED; before: SLIP_SUM on by default since 2026-11-09; off 2026-11-05 to 11-09) and SLIP_SUM_L0 = 100 (km; 8.5, the '
       'strips\' width, gibbs.py\'s and plate_rate.py\'s default), recorded and passed to gibbs.py --slip-sum with the rupture set (rows from plate_rate.py: each '
       'subsection once, its slip projected on the plate motion), recorded apart from '
       'chi2, with its bookkeeping in the balance term\'s self-test; its term in plate_rate.txt for every run')
@@ -574,10 +584,27 @@ check("sh('model_audit.py', '.')" in NBALL and all(f'def {m}(' in open(f'{ROOT}/
       "against NZSHM22's) and the solution against NZSHM22's (concentration, connections, participation, cumulant "
       "magnitudes, b-values, where the rate sits, partners), reported and flagged, changing nothing")
 
+check(re.findall(r'^DATATYPES_EQUAL = (\S+)', cells[0][1], re.M) == ["'learned'"] and re.findall(r'^MFD_GR_TAU = (\S+)', cells[0][1], re.M) == ['0.08']
+      and 'static __thread double SPT_W' in src['gibbs.py'] and 'void sp_weight(double w)' in src['gibbs.py']
+      and '\ndef vc_build(' in src['gibbs.py'] and '\ndef vc_apply(' in src['gibbs.py'] and '\ndef vc_spec(' in src['gibbs.py']
+      and src['gibbs.py'].count('_tls_set(lib, T') >= 6 and src['gibbs.py'].count('ok &= selftest_learned()') == 1
+      and "choices=['equal', 'learned']" in src['gibbs.py'] and "'--mfd-gr-tau-per'" in src['gibbs.py'] and "'--mfd-gr-tau-per'" in src['dispersed_starts.py']
+      and '\ndef gr_tau(' in src['cru_common.py'] and "'_dtlearned'" in src['run_config.py'] and "mfd_gr_tau_per=" in STEPS
+      and "'group_w' in z" in src['check_convergence.py'] and 'learned group weights' in open(f'{ROOT}/tools/make_summary_pdf.py').read()
+      and "selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int64_t *SBST, const stctx *ST)' in src['gibbs.py']
+      and "DATATYPES_EQUAL = 'learned'" in open(f'{DROOT}/docs/REPORT.md').read(),
+      "notebook DATATYPES_EQUAL = 'learned' and MFD_GR_TAU = 0.08 (2026-11-26, the user's choices; branch var-components): "
+      "each chain draws each data group's weight (Jeffreys' prior, Gamma(E/2, rate m/2) at every recorded draw; vc_build/"
+      "vc_apply: per-chain copies of the split weights, curve tables, bounds and the MFD term, the slip tables through the "
+      "kernel's thread-local sp_weight; one chain a kernel call; exact self-test selftest_learned); 'fixed' the old equal "
+      "weights; MFD_GR_TAU per sqrt(unit M) (gibbs.py and dispersed_starts.py --mfd-gr-tau-per, cru_common.gr_tau reads old "
+      "runs as per step); run name _dtlearned; R-hat and effective draws of the weights in the verdict; summary paragraph; "
+      "split/merge moves with the MFD term (splitmerge_run's ST, exact test selftest_splitmerge('mfdterm'))")
+
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
 MODEL_SETTINGS = [
-                  'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
-                  'SLIP_RATE_FACTOR', 'SLIP_SUM', 'SLIP_SUM_L0', 'CROSS_SECTIONS', 'PLATE_RATE', 'RUN_MINUTES', 'FLOOR']
+                  'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
+                  'SLIP_RATE_FACTOR', 'RUN_MINUTES', 'FLOOR']
 _rc = src['run_config.py']
 check('setup(globals())' in cells[0][1] and 'g.update(derived_settings(g))' in STEPS
       and cells[0][1].index('setup(globals())') > cells[0][1].index('SEED = ')

@@ -55,7 +55,14 @@ DISPERSED_STARTS = True                        # every chain from its own prior 
 SLIP_BLOCK, BIN_BLOCK = 'S', 'MFD'             # the row groups for the subsection and magnitude-bin summaries (cleaning names them)
 FIXED = ('SLIP_SECTIONS', 'RUPTURE_SET', 'CFM_RATE_LINKS', 'DOWN_THE_MIDDLE',
          'SLIP_BLOCK', 'BIN_BLOCK', 'MFD_UNCERTAINTY', 'DISPERSED_STARTS')
-OVERRIDABLE = FIXED + ('RUN_DIR', 'RUN_PLAN', 'JUNCTION_CUTS')   # JUNCTION_CUTS (set aside 2026-11-26): run_nb.py only    # what run_nb.py may set through _OVERRIDES (RUN_DIR: its own folder;
+# Retired from the notebook on 2026-11-27 (the user's request: to see whether the Alpine Fault's edge-versus-centre misfit
+# can be solved without them), their code kept in the scripts: the summed slip rates along cross-sections (SLIP_SUM, its
+# SLIP_SUM_L0 and CROSS_SECTIONS), the plate-rate cap (PLATE_RATE), the monotonic MFD (MFD_MONOTONIC) and the tapered slip
+# along ruptures (SLIP_ALONG_RUPTURE; uniform, the inputs'). Off here; an older notebook that still sets one keeps its value,
+# and run_nb.py may set them for tests (e.g. run_nb.py ... PLATE_RATE=True).
+RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE=False, MFD_MONOTONIC=False,
+               SLIP_ALONG_RUPTURE='uniform')
+OVERRIDABLE = FIXED + tuple(RETIRED) + ('MMIN', 'RUN_DIR', 'RUN_PLAN', 'JUNCTION_CUTS')   # MMIN: out of the notebook since 2026-11-26   # JUNCTION_CUTS (set aside 2026-11-26): run_nb.py only    # what run_nb.py may set through _OVERRIDES (RUN_DIR: its own folder;
                                                # SPLIT_MERGE, set here by run_nb.py from 2026-11-25, is a notebook setting since
                                                # 2026-11-26, the user's request); RUN_PLAN: a fixed
                                                # plan, dict(chains, sweeps, burn, thin, replicates), in place of RUN_MINUTES's, for tests)
@@ -83,6 +90,8 @@ def derived_settings(g):
                  CFM_SLIPRATES=CFM_SLIPRATES, CFM_RATE_LINKS=g['CFM_TEMPLATE_RHO'] is not None, DOWN_THE_MIDDLE=DOWN_THE_MIDDLE,
                  SLIP_BLOCK=SLIP_BLOCK, BIN_BLOCK=BIN_BLOCK, MFD_UNCERTAINTY=MFD_UNCERTAINTY)
     fixed['DISPERSED_STARTS'] = DISPERSED_STARTS
+    fixed.update({k: ov.get(k, g.get(k, v)) for k, v in RETIRED.items()})   # retired from the notebook (2026-11-27)
+    fixed['MMIN'] = ov.get('MMIN', g.get('MMIN', 6.8))   # out of the notebook since 2026-11-26; run_nb.py MMIN= for tests
     fixed.update({k: v for k, v in ov.items() if k in FIXED})
     fixed['SPLIT_MERGE'] = g.get('SPLIT_MERGE', 0)
     fixed['JUNCTION_CUTS'] = ov.get('JUNCTION_CUTS')   # junction_cuts.py's alpha, None (off) unless run_nb.py sets it: out of
@@ -130,7 +139,7 @@ def run_name(g, d):
                + ('m' + '-'.join(f'{x_:g}' for x_ in (MAGUNCERT if S['RECONSIDER_MAGUNCERT'] is True else S['RECONSIDER_MAGUNCERT']))
                   if S.get('RECONSIDER_MAGUNCERT') else '') if S['MFD_GR'] else '')
             + (f"_mfdtau{S['MFD_GR_TAU']:g}" if S['MFD_GR'] and S.get('MFD_GR_TAU') is not None else '')
-            + ('_dtequal' if S.get('DATATYPES_EQUAL') else '')
+            + ('_dtlearned' if S.get('DATATYPES_EQUAL') == 'learned' else '_dtequal' if S.get('DATATYPES_EQUAL') else '')
             + (f"_platemax{S['SLIP_RATE_FACTOR']:g}all" if S['PLATE_RATE'] else '')   # every strip since 2026-11-24
             + ('_cfm' + ('tf' if S['CFM_TIMEFRAME'] else '')
                + (f"tmpl{S['CFM_TEMPLATE_RHO']:g}" + ('links' if S['CFM_RATE_LINKS'] else '')

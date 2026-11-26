@@ -29,6 +29,7 @@ workflow does not, and the DejaVu Sans fonts that ship with matplotlib (for chi,
 import argparse
 import glob
 import json
+import math
 import os
 import re
 
@@ -153,6 +154,9 @@ def main():
     mono = bool(cfg.get('mfd_monotonic'))
     mtau = cfg.get('mfd_gr_tau')                       # MFD_GR_TAU (2026-11-18): the bins scored jointly about each draw's G-R curve
     gwts = bool(cfg.get('datatypes_equal'))            # DATATYPES_EQUAL (2026-11-18): the data types weighted to count equally
+    gwl = cfg.get('datatypes_equal') == 'learned'      # 'learned' (2026-11-26): each type's weight drawn with the rates
+    mtau_unit = cfg.get('mfd_gr_tau_per') == 'unit'    # MFD_GR_TAU per sqrt(unit M) (2026-11-26); per step before
+    mtau_step = (mtau * math.sqrt(0.1) if mtau_unit else mtau) if mtau else None   # a 0.1 step's tolerance, decades
     dsr = cfg.get('slip_along') or 'uniform'          # SLIP_ALONG_RUPTURE (2026-11-17): each rupture's slip along it
     mcon = float(cfg.get('moment_constant') or 9.05)  # MOMENT_CONSTANT (2026-11-25): c in M0 = 10^(1.5 Mw + c)
     jcut = cfg.get('junction_cuts')                   # JUNCTION_CUTS (2026-11-26): ruptures cut at slip-rate mismatches added
@@ -325,7 +329,7 @@ def main():
                                   'soft band start', float, (1, 2), flags=re.M) if tau else (None, None)
     ss_re = r'^summed slip rates \(--slip-sum\): ([\d.]+) on average \(5-95% ([\d.]+)-([\d.]+); near ([\d.]+) if'
     ssr = [tuple(float(x) for x in m.groups()) for m in (re.search(ss_re, t, re.M) for t in logs) if m] if ssum else []
-    st_re = (r'^MFD misfit \(--mfd-gr-tau [\d.]+, [^)]*\): ([\d.]+) on average \(5-95% ([\d.]+)-([\d.]+); near (\d+) if.*?'
+    st_re = (r'^MFD misfit \(--mfd-gr-tau [\d.]+(?: per sqrt\(unit M\)| a step)?, [^)]*\): ([\d.]+) on average \(5-95% ([\d.]+)-([\d.]+); near (\d+) if.*?'
              r"the curve's b ([\d.]+) \(5-95% ([\d.]+)-([\d.]+)\), its level s m \([^)]*\) ([\d.]+) \(5-95% ([\d.]+)-([\d.]+)\)")
     stp = [tuple(float(x) for x in m.groups()) for m in (re.search(st_re, t, re.M) for t in logs) if m] if mtau else []
     if mtau and not stp:
@@ -421,7 +425,6 @@ def main():
 
     gr_sd, gr_pct = None, []                           # MFD_GR: its PDFs' widths against the inputs', and where each bin total
     if mfdgr:                                          # falls within its PDF (cleaning's quantile table, in x target)
-        import math
         m_ = re.search(r"sd / target ([\d.]+)-([\d.]+) \(the inputs' ([\d.]+)-([\d.]+)\)", pre)
         gr_sd = m_.groups() if m_ else None
         hq = pre.find('97.7%')
@@ -441,6 +444,16 @@ def main():
     gwv = ({g_: (float(n_), float(w_)) for g_, n_, w_ in re.findall(r'(slip|mfd|paleo) ([\d.]+) measurements x ([\d.]+)', gw_.group(0))}
            if gw_ else {})
     gw_each = grab(gw_.group(0), r'= ([\d.]+) each', 'group weights', float) if gw_ else None
+    gl_re = r'(slip|mfd|paleo) ([\d.]+) \(5-95% ([\d.]+)-([\d.]+); its uncertainties x ([\d.]+); misfit ([\d.]+) against ([\d.]+) expected\)'
+    gwlv = {}                                          # DATATYPES_EQUAL 'learned': each group's weight, per replicate
+    for t_ in (logs if gwl else []):
+        m_ = re.search(r'^learned group weights \(DATATYPES_EQUAL learned\): .*', t_, re.M)
+        for g_, *v_ in (re.findall(gl_re, m_.group(0)) if m_ else []):
+            gwlv.setdefault(g_, []).append(tuple(float(x) for x in v_))
+    if gwl and not gwlv:
+        MISSING.append('learned group weights')
+    mtau_eff = [float(m_.group(1)) for m_ in (re.search(r"^   the MFD's G-R tolerance in effect, MFD_GR_TAU / sqrt\(w\): ([\d.]+)", t_, re.M)
+                                              for t_ in (logs if gwl and mtau else [])) if m_]
 
     sr = read(os.path.join(PR, 'fig_slip_rates.txt'))
     s_chi2, s_in1, s_in2, s_med = grab(sr, r'^' + re.escape(a.prior) + r' \(.*?(?:chi2|misfit) over the slip-rate rows, as the '
@@ -644,7 +657,9 @@ def main():
          'its own chosen misfit measure): '
          'either way a choice, to be treated as epistemic uncertainty (Gerstenberger et al., 2024). Here each datum counts '
          'by its own uncertainty in the likelihood'
-         + (', and this run then weights the data types to count equally (DATATYPES_EQUAL, ' f'step {SN["model"]}' '), a weighting fixed in '
+         + (', and this run then draws a weight for each data type with the rates, so each is fitted about as its '
+            'uncertainties, scaled, say it should be (DATATYPES_EQUAL \u2018learned\u2019, ' f'step {SN["model"]}' ')' if gwl else
+            ', and this run then weights the data types to count equally (DATATYPES_EQUAL, ' f'step {SN["model"]}' '), a weighting fixed in '
             'advance by how many measurements each type has, not tuned to the fit' if gwts else ', with no weights between data types')
          + (', and the MFD bins’ uncertainties too come from N and b (MFD_GR)' if mfdgr else
             '; with MFD_GR even the MFD bins’ uncertainties come from N and b rather than a set level') + '. The '
@@ -843,12 +858,23 @@ def main():
           ] + ([['MFD_MONOTONIC', str(mono), 'no magnitude bin\u2019s total above its lower neighbour\u2019s where the '
                  'targets do not rise' + (f', and where they rise, the rise capped {rise_cap[2]:g} sd above the target '
                                           'difference' if rise_cap else '') + ' (a hard constraint, gibbs.py --mfd-monotonic)']] if mono else []) + (
-          [['DATATYPES_EQUAL', str(gwts), 'each data group\u2019s log likelihood weighted so that the slip rates (with the summed '
+          [['DATATYPES_EQUAL', repr('learned'), 'each data group\u2019s weight on its log likelihood (the slip rates with the '
+            'summed slip rates, the MFD bins, the paleo sites) drawn with the rates, per chain, at every recorded draw: '
+            'Jeffreys\u2019 prior, so each group settles where its misfit matches its uncertainties (variance components, '
+            'Fukuda & Johnson 2010; gibbs.py --group-weights learned); \u03c7\u00b2 as fitted and each group\u2019s misfit are '
+            'reported unweighted']] if gwl else
+          [['DATATYPES_EQUAL', repr('fixed'), 'each data group\u2019s log likelihood weighted so that the slip rates (with the summed '
             'slip rates), the MFD bins and the paleo rates count equally, each a third of their effective measurements in all '
             '(gibbs.py --group-weights); \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if gwts else []) + (
           [['MFD_GR_TAU', f'{mtau:g}', f'the bins scored jointly about each draw\u2019s G-R curve, its b and level drawn under '
-            f'MFD_GR\u2019s priors; each pair of neighbouring bins\u2019 step within about {100 * (10 ** mtau - 1):.0f}% of the '
-            'curve\u2019s, their mean level within the same (gibbs.py --mfd-gr-tau), in place of each bin\u2019s own PDF']]
+            f'MFD_GR\u2019s priors; '
+            + (f'their departure from it a random walk in log10 rate of sd {mtau:g} decades per \u221a(unit of magnitude), '
+               f'each 0.1 step within about {100 * (10 ** mtau_step - 1):.1f}% of the curve\u2019s and the mean level within '
+               f'{mtau:g} decades' + (' (both divided by the square root of the MFD\u2019s learned weight)' if gwl else '')
+               if mtau_unit else
+               f'each pair of neighbouring bins\u2019 step within about {100 * (10 ** mtau - 1):.0f}% of the curve\u2019s, '
+               'their mean level within the same')
+            + ' (gibbs.py --mfd-gr-tau), in place of each bin\u2019s own PDF']]
           if mtau else []) + [['SLIP_ALONG_RUPTURE', repr(dsr), 'each rupture’s slip spread along its subsections: '
           + ('UCERF3’s sqrt-sine taper by area, its average kept (less near the ends, up to 1.31 times it mid-rupture)'
              if dsr == 'tapered' else 'the same average slip on each, as the inputs have it')],
@@ -1091,8 +1117,13 @@ def main():
          + (f'<br/>• <b>The bins jointly.</b> With MFD_GR_TAU the bins are not scored one by one: each chain draws a G-R curve, its b '
             'and its level (the N scaling times the magnitude-uncertainty factor) under the same priors MFD_GR\u2019s bin PDFs '
             'come from, drawn exactly given the bins each sweep, and the bins are scored about that curve (NZSHM22\u2019s '
-            f'partitioning, its bends included): each pair of neighbouring bins\u2019 step within {mtau:g} decades of the '
-            f'curve\u2019s (about {100 * (10 ** mtau - 1):.0f}%), and their mean level within the same, so the MFD\u2019s level '
+            f'partitioning, its bends included): each pair of neighbouring bins\u2019 step within {mtau_step:.3g} decades of the '
+            f'curve\u2019s (about {100 * (10 ** mtau_step - 1):.1f}%' + (f'; MFD_GR_TAU {mtau:g} decades per \u221a(unit M), a random '
+            'walk, so the term does not depend on the binning' if mtau_unit else '') + ')'
+            + (f', and their mean level within {mtau:g} decades' if mtau_unit else ', and their mean level within the same')
+            + (f'; with DATATYPES_EQUAL \u2018learned\u2019 both are divided by the square root of the MFD\u2019s learned weight '
+               f'(in effect {rng(mtau_eff, "{:.3f}")} decades per \u221a(unit M) here)' if gwl and mtau_eff else '')
+            + ', so the MFD\u2019s level '
             'and tilt are the curve\u2019s and only its shape is the tolerance\u2019s. The catalogue\u2019s information enters '
             'once, as the priors on b and the level, where independent bins would count a shift in level once per bin.'
             if mtau else '')
@@ -1130,6 +1161,21 @@ def main():
              + 'The prior\u2019s soft top on each bin is its PDF\u2019s 84% point (a 97.7% top changed nothing beyond noise), '
              'and the MFD figure also scores each model against NZSHM22\u2019s own bins, as the runs without MFD_GR do, '
              'so the two kinds of run can be compared (' f'step {SN["posterior"]}' ').')
+    if gwlv:                                           # DATATYPES_EQUAL 'learned': the weights the data chose
+        nm_ = {'slip': 'the slip rates', 'mfd': 'the MFD bins', 'paleo': 'the paleo sites'}
+        para('<b>Learned weights for the data types</b> (DATATYPES_EQUAL \u2018learned\u2019). Each chain draws a weight for '
+             'each data type\u2019s log likelihood along with the rates, given how well that type is fitted (Jeffreys\u2019 '
+             'prior: variance components, as in Fukuda & Johnson 2010), so each type ends up fitted about as well as its '
+             'own uncertainties, scaled, say it should be. Posterior mean weights (over replicates): '
+             + '; '.join(f'{nm_[g_]} {rng([v[0] for v in gwlv[g_]], "{:.3f}")} (5\u201395% {min(v[1] for v in gwlv[g_]):.3f}'
+                         f'\u2013{max(v[2] for v in gwlv[g_]):.3f}), its uncertainties in effect \u00d7'
+                         f'{rng([v[3] for v in gwlv[g_]], "{:.2f}")}, its misfit {rng([v[4] for v in gwlv[g_]], "{:.1f}")} '
+                         f'against {gwlv[g_][0][5]:.1f} expected'
+                         for g_ in ('slip', 'mfd', 'paleo') if g_ in gwlv)
+             + '. A weight below 1 means the type is fitted worse than its stated uncertainties allow, so the model treats '
+             'them as too tight; that may be the uncertainties, or what the model cannot fit (the rupture set\u2019s '
+             'geometry, for example). The summed slip rates take the slip rates\u2019 weight, and every misfit reported '
+             'here is unweighted.')
     if gwv:                                            # DATATYPES_EQUAL: the weights, and what they mean
         nm_ = {'slip': 'the slip rates', 'mfd': 'the MFD bins', 'paleo': 'the paleo sites'}
         para('<b>Equal weight for the data types</b> (DATATYPES_EQUAL). Each type\u2019s log likelihood is multiplied by '
@@ -1615,6 +1661,12 @@ def main():
                    + (f'; this run\u2019s M7.2\u20137.9 bins sit at the {ordn(min(p_ for m_, p_ in gr_pct if 7.15 < m_ < 7.95))}'
                       f'\u2013{ordn(max(p_ for m_, p_ in gr_pct if 7.15 < m_ < 7.95))} percentiles of their PDFs'
                       if any(7.15 < m_ < 7.95 for m_, _ in gr_pct) else '') + '.')
+    if gwlv:
+        pts.append('<b>Learned weights.</b> The data set their own weights: ' + ', '.join(
+                   {'mfd': 'the MFD bins', 'paleo': 'the paleo sites', 'slip': 'the slip rates'}[g_]
+                   + f' \u00d7{np.mean([v[0] for v in gwlv[g_]]):.2f}' for g_ in ('slip', 'mfd', 'paleo') if g_ in gwlv)
+                   + ', each type fitted about as its scaled uncertainties say; the posterior carries the weights\u2019 '
+                   'uncertainty too.')
     if gwv:
         pts.append('<b>Equal weights.</b> DATATYPES_EQUAL holds ' + ' and '.join(
                    {'mfd': 'the MFD bins', 'paleo': 'the paleo sites', 'slip': 'the slip rates'}[g_] + f' {gwv[g_][1]:.1f}\u00d7'
