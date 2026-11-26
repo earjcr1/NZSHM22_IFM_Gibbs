@@ -363,8 +363,9 @@ def slip_sum_rows(rupture_dir, P, region='all', slip_block='S', pole=POLE, ends=
     (width / L0) x ((sum_i w_ki c_i (model_i - target_i)) / sigma_k)^2 (see the module's description). region 'all': strips
     over all of New Zealand; 'between': only the strips between the edges (a subsection across an edge counts by the
     fraction of its extent inside); l0_km: L0, km; cs: cross_sections()'s strips, if already made (for region);
-    weights: 'crossings' (each subsection's extent inside a strip over the strip's width, as the plate rate's) or
-    'extent' (over the subsection's own extent; before 2026-11-26) (see the module's description)."""
+    weights: 'crossings' (each subsection's extent inside a strip over the strip's width, as the plate rate's; a strip
+    crossing fewer than two faults left out, since 2026-11-27) or 'extent' (over the subsection's own extent; before
+    2026-11-26; every strip kept) (see the module's description)."""
     if weights not in ('crossings', 'extent'):
         raise ValueError(f'weights {weights!r}: use crossings or extent')
     if cs is None:
@@ -391,6 +392,9 @@ def slip_sum_rows(rupture_dir, P, region='all', slip_block='S', pole=POLE, ends=
     Bk = (M @ sp.csr_matrix(Wc * sig_i[None, :]).T).T.toarray()         # strips x sections: each section's share
     sig_k = np.sqrt((Bk ** 2).sum(1))
     keep = sig_k > 1e-12 * max(sig_k.max(), 1e-300)
+    if weights == 'crossings':                           # (the user, 2026-11-27) a strip crossing one fault says nothing about
+        nfault = (Bk != 0).sum(1)                        # how slip is shared between faults; it would only score that fault's
+        keep &= nfault >= 2                              # slip rate again: left out (at 630k, 'all': the SW and NE ends' two)
     W, Wc, kidx, sig_k = W[keep], Wc[keep], kidx[keep], sig_k[keep]
     T = Wc @ tgt_i
     L0_km = float(l0_km)

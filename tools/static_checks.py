@@ -549,6 +549,7 @@ check(not re.search(r'^JUNCTION_CUTS = ', cells[0][1], re.M) and "'JUNCTION_CUTS
 check(not re.search(r'^SLIP_SUM_WEIGHTS = ', cells[0][1], re.M)
       and "weights=SLIP_SUM_WEIGHTS):" in src['plate_rate.py'] and "SLIP_SUM_WEIGHTS = 'extent' " in src['plate_rate.py']
       and "W[:, j] = _overlap((a, b), edges) / width_u" in src['plate_rate.py']
+      and "keep &= nfault >= 2" in src['plate_rate.py']
       and argdefault(trees['gibbs.py'], '--slip-sum-weights') == 'extent' and argdefault(trees['best_fit_as_fitted.py'], '--slip-sum-weights') == 'extent'
       and src['gibbs.py'].count('weights=a.slip_sum_weights') == 1 and src['best_fit_as_fitted.py'].count('weights=a.slip_sum_weights') == 1
       and src['plate_rate.py'].count('weights=a.slip_sum_weights') == 1
@@ -556,7 +557,7 @@ check(not re.search(r'^SLIP_SUM_WEIGHTS = ', cells[0][1], re.M)
       and "'slip_sum_weights': 'extent'" in src['run_plan.py'] and "cfg['slip_sum_weights'] = 'extent'" in src['cru_common.py'],
       "SLIP_SUM's strip weights always 'crossings' in the workflow (2026-11-26, the user's choice; no notebook setting): the "
       "share of a strip's cross-sections crossing each subsection (overlap / strip width, as PLATE_RATE's v_ki), so a fault "
-      "counts once per strip; 'extent' (each subsection's own extent's fraction, before) the command lines' default, so older "
+      "counts once per strip, and a strip crossing fewer than two faults is left out (2026-11-27); 'extent' (each subsection's own extent's fraction, before) the command lines' default, so older "
       "runs' commands repeat; recorded as slip_sum_weights, runs from before it read as 'extent' (cru_common, run_plan)")
 
 check("selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int64_t *SBST, const stctx *ST)' in src['gibbs.py']
