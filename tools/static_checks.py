@@ -246,12 +246,13 @@ check(re.findall(r'^PLATE_RATE = (\S+)', cells[0][1], re.M) == ['True'] and 'pla
       'notebook PLATE_RATE = True (back on November 10th, 2026, as a hard upper bound at SLIP_RATE_FACTOR on each strip\'s '
       'share of the plate rate), recorded and passed to gibbs.py --plate-rate with --rupture-set (rows from plate_rate.py on '
       'the --cross-sections strips) and to plate_rate.py --limits, with its exact test in the band\'s self-test')
-check(re.findall(r'^CROSS_SECTIONS = (\S+)', cells[0][1], re.M) == ["'between'"] and 'cross_sections' in _cfg_keys
+check(re.findall(r'^CROSS_SECTIONS = (\S+)', cells[0][1], re.M) == ["'all'"] and 'cross_sections' in _cfg_keys
       and any("if g['SLIP_SUM'] or g['PLATE_RATE']:" in c and "a += ['--cross-sections', g['CROSS_SECTIONS']]" in c for c in [NBALL])
       and "'--cross-sections', default='all', choices=['all', 'between']" in src['gibbs.py']
       and "'--cross-sections', default='all', choices=['all', 'between']" in src['plate_rate.py']
       and '\ndef cross_sections(' in src['plate_rate.py'],
-      'notebook CROSS_SECTIONS = \'between\' (since the user\'s commit 90b520a, 2026-11-24; \'all\' before; a notebook setting '
+      'notebook CROSS_SECTIONS = \'all\' (again since 2026-11-27, the user\'s choice: \'between\' left the SW Alpine Fault out of every '
+      'strip; \'between\' from the user\'s commit 90b520a, 2026-11-24, \'all\' before; a notebook setting '
       'again since 2026-11-24, the user\'s request; gibbs.py\'s and plate_rate.py\'s default stays \'all\'), recorded and passed with SLIP_SUM: its strips (plate_rate.py\'s cross_sections; '
       'PLATE_RATE\'s cap on every strip whatever it is)')
 check(re.findall(r'^SLIP_SUM = (\S+)', cells[0][1], re.M) == ['True'] and 'slip_sum' in _cfg_keys
