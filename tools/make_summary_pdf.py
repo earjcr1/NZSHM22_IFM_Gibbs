@@ -349,7 +349,7 @@ def main():
         MISSING.append('paleo misfit term')
     mm_re = r'^MFD misfit \((?:--mfd-misfit log10;|log10 part,).*?\): ([\d.]+) on average \(5-95% ([\d.]+)-([\d.]+)\)'
     mmr = [tuple(float(x) for x in m.groups()) for m in (re.search(mm_re, t, re.M) for t in logs) if m] if mmis != 'gaussian' else []
-    if mmis != 'gaussian' and not mmr:
+    if mmis != 'gaussian' and not mmr and not mtau:     # (with MFD_GR_TAU the bins' term is the G-R curve's, above)
         MISSING.append('MFD misfit term')
     pm_poor = grab(log0, r'(\d+) site\(s\) above [\d.]+ decades', 'paleo curves', int) if pmis != 'gaussian' else None
     wlogs = sorted(glob.glob(os.path.join(PR, 'workflow_log_*.txt')))
@@ -424,7 +424,6 @@ def main():
 
     gr_sd, gr_pct = None, []                           # MFD_GR: its PDFs' widths against the inputs', and where each bin total
     if mfdgr:                                          # falls within its PDF (cleaning's quantile table, in x target)
-        import math
         m_ = re.search(r"sd / target ([\d.]+)-([\d.]+) \(the inputs' ([\d.]+)-([\d.]+)\)", pre)
         gr_sd = m_.groups() if m_ else None
         hq = pre.find('97.7%')
@@ -657,7 +656,9 @@ def main():
          'its own chosen misfit measure): '
          'either way a choice, to be treated as epistemic uncertainty (Gerstenberger et al., 2024). Here each datum counts '
          'by its own uncertainty in the likelihood'
-         + (', and this run then weights the data types to count equally (DATATYPES_EQUAL, ' f'step {SN["model"]}' '), a weighting fixed in '
+         + (', and this run then draws a weight for each data type with the rates, so each is fitted about as its '
+            'uncertainties, scaled, say it should be (DATATYPES_EQUAL \u2018learned\u2019, ' f'step {SN["model"]}' ')' if gwl else
+            ', and this run then weights the data types to count equally (DATATYPES_EQUAL, ' f'step {SN["model"]}' '), a weighting fixed in '
             'advance by how many measurements each type has, not tuned to the fit' if gwts else ', with no weights between data types')
          + (', and the MFD bins’ uncertainties too come from N and b (MFD_GR)' if mfdgr else
             '; with MFD_GR even the MFD bins’ uncertainties come from N and b rather than a set level') + '. The '
