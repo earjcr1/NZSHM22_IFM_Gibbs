@@ -54,6 +54,7 @@ def block_stats(P, runs, first=('S', 'MFD')):
     B_M, B_P, MEX = 1.0, 1.0, None                                    # the bins' and paleo rows' log weights; the bins' moments
     MPDF = False                                                      # MFD_GR: the bins by their PDFs (in PAL, with the sites)
     JNT = None                                                        # MFD_GR_TAU: dict(tau, b, level draws), the bins jointly
+    SUMM = None                                                       # --mfd-summary: dict(S, the sums' Gaussian), MFD_GR's
     def mfd_rows_misfit(rows, yy):                                  # the bins as fitted: (1 - b) Gaussian + b log10
         sl = np.array([LOG[int(i)] for i in rows])
         with np.errstate(divide='ignore'):
@@ -88,7 +89,16 @@ def block_stats(P, runs, first=('S', 'MFD')):
             JNT['b'].append(z['mfd_gr_b'][:, nb_:].ravel())
             JNT['level'].append(z['mfd_gr_level'][:, nb_:].ravel())
             JNT['S'] = z['mfd_misfit'][:, nb_:nb_ + y.shape[1]]
-        if 'mfd_pdf_th' in z.files and not joint_:                    # MFD_GR: the bins scored by their own PDFs in log rate,
+        summ_ = 'mfd_sum_T' in z.files                                # MFD_GR since 2026-11-27: the model's b and N5 (T0, T1)
+        if summ_:
+            nb_ = int(z['burn']) // int(z['thin'])
+            if SUMM is None:
+                from cru_common import bin_targets, mfd_summary
+                SUMM = dict(S=None, M=mfd_summary(P))
+                Rb_, rb_ = bin_targets(P)
+                SUMM['tot'] = dict(zip(rb_.tolist(), (Rb_ / d[rb_]).tolist()))   # a bin row's prediction to its total rate
+            SUMM['S'] = z['mfd_misfit'][:, nb_:nb_ + y.shape[1]]
+        if 'mfd_pdf_th' in z.files and not joint_ and not summ_:      # MFD_GR: the bins scored by their own PDFs in log rate,
             MPDF = True                                               # as the paleo sites by their curves (same helper)
             for j_, r_ in enumerate(z['mfd_pdf_rows'].tolist()):
                 PAL[int(r_)] = (z['mfd_pdf_th'][j_], float(z['mfd_pdf_best'][j_]), float(z['mfd_pdf_sd'][j_]), 'log',
@@ -100,6 +110,9 @@ def block_stats(P, runs, first=('S', 'MFD')):
             GEO = (float(z['slip_geo_b']) if 'slip_geo_b' in z.files else 0.5, float(z['slip_geo_expect'][0]),
                    float(z['slip_geo_expect'][1]))
         for m in meas:
+            if summ_ and m['name'] == first[1]:                       # --mfd-summary: the sums' Gaussian, as recorded
+                c[m['name']] = np.asarray(SUMM['S'], np.float64)
+                continue
             if joint_ and m['name'] == first[1]:                      # MFD_GR_TAU: the joint term, as the sampler recorded it
                 c[m['name']] = np.asarray(JNT['S'], np.float64)
                 continue
@@ -137,7 +150,12 @@ def block_stats(P, runs, first=('S', 'MFD')):
         out = dict(mean=float(allx.mean()), sd=float(allx.std()), mcse=float(allx.std() / np.sqrt(sum(n_eff))),
                    rhat=rh, by_run=[float(x.mean()) for x in x_runs],
                    mcse_by_run=[float(x.std() / np.sqrt(e)) for x, e in zip(x_runs, n_eff)])
-        if rows is not None and JNT is not None and len(rows) == len(bin_rows) and np.array_equal(rows, bin_rows):
+        if rows is not None and SUMM is not None and len(rows) == len(bin_rows) and np.array_equal(rows, bin_rows):
+            M_ = SUMM['M']                                            # the mean model's sums against the catalogue's Gaussian
+            tot_ = np.array([ybar[r_] * SUMM['tot'][int(r_)] for r_ in M_['rows']])
+            mm = float(np.sum((M_['W'] @ (M_['C'] @ tot_ - M_['mu'])) ** 2))
+            out.update(mean_model=mm, spread=float(allx.mean()) - mm)
+        elif rows is not None and JNT is not None and len(rows) == len(bin_rows) and np.array_equal(rows, bin_rows):
             mm = float(gr_joint_misfit(P, rows, ybar[rows], np.mean(np.concatenate(JNT['b'])),   # the mean model about the
                                        np.mean(np.concatenate(JNT['level'])), JNT['tau']))      # posterior-mean curve
             out.update(mean_model=mm, spread=float(allx.mean()) - mm, joint_tau=JNT['tau'])
@@ -161,6 +179,8 @@ def block_stats(P, runs, first=('S', 'MFD')):
 
     stats = {}
     for m in meas:
+        if SUMM is not None and m['name'] == first[1]:                # --mfd-summary: a Gaussian of two: 2 +- 2
+            m['expect'], m['sd'] = 2.0, 2.0
         if GEO and m['name'] == first[0]:                             # each slip section's share, from its own curve
             m['expect'], m['sd'] = GEO[1], float(np.sqrt(GEO[2]))
         if EXE and m['name'] == first[0]:                             # --slip-misfit exact: each section's density's own
@@ -175,7 +195,7 @@ def block_stats(P, runs, first=('S', 'MFD')):
         stats[m['name']] = s
     allrows = np.concatenate([m['rows'] for m in meas])
     tot = summary([sum(c.values()) for c in per_run], allrows)
-    if LOG or PAL or GEO or JNT:                                      # misfits as fitted: the blocks' mean models added up
+    if LOG or PAL or GEO or JNT or SUMM:                              # misfits as fitted: the blocks' mean models added up
         tot['mean_model'] = float(sum(st_['mean_model'] for st_ in stats.values()))
         tot['spread'] = tot['mean'] - tot['mean_model']
     tot.update(rows=len(allrows), measurements=sum(m['expect'] for m in meas),
@@ -185,6 +205,8 @@ def block_stats(P, runs, first=('S', 'MFD')):
                                         (f'the MFD bins {wt_(B_M)}', LOG),
                                         ('the MFD bins by -2 ln of their own PDFs in log rate (MFD_GR)', MPDF),
                                         (f'the MFD bins about each draw\'s G-R curve (MFD_GR_TAU {gr_tau_label(JNT["tau"])})' if JNT else '', JNT),
+                                        ('the MFD by the model\'s own b and N5 (its rate and mean magnitude above the lowest bin, '
+                                         'against the catalogue\'s; MFD_GR\'s summary)', SUMM),
                                         ('the paleo sites by -2 ln of their recurrence-interval PDFs' + ('' if B_P >= 1 else
                                          f', weighted {B_P:g}, with the Gaussian\'s {1 - B_P:g}'),
                                          any(v_[3] != 'log' or not MPDF for v_ in PAL.values()) and len(PAL) > 0)) if on_]

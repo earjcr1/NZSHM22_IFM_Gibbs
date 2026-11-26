@@ -584,26 +584,33 @@ check("sh('model_audit.py', '.')" in NBALL and all(f'def {m}(' in open(f'{ROOT}/
       "against NZSHM22's) and the solution against NZSHM22's (concentration, connections, participation, cumulant "
       "magnitudes, b-values, where the rate sits, partners), reported and flagged, changing nothing")
 
-check(re.findall(r'^DATATYPES_EQUAL = (\S+)', cells[0][1], re.M) == ["'learned'"] and re.findall(r'^MFD_GR_TAU = (\S+)', cells[0][1], re.M) == ['0.08']
+check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not re.search(r'^(DATATYPES_EQUAL|MFD_GR_TAU) = ', cells[0][1], re.M)
+      and "MFD_GR_TAU='summary'" in src['run_config.py'] and "fixed['REWEIGHT'] = 'fixed' if rw_ is True else rw_" in src['run_config.py']
       and 'static __thread double SPT_W' in src['gibbs.py'] and 'void sp_weight(double w)' in src['gibbs.py']
       and '\ndef vc_build(' in src['gibbs.py'] and '\ndef vc_apply(' in src['gibbs.py'] and '\ndef vc_spec(' in src['gibbs.py']
-      and src['gibbs.py'].count('_tls_set(lib, T') >= 6 and src['gibbs.py'].count('ok &= selftest_learned()') == 1
-      and "choices=['equal', 'learned']" in src['gibbs.py'] and "'--mfd-gr-tau-per'" in src['gibbs.py'] and "'--mfd-gr-tau-per'" in src['dispersed_starts.py']
-      and '\ndef gr_tau(' in src['cru_common.py'] and "'_dtlearned'" in src['run_config.py'] and "mfd_gr_tau_per=" in STEPS
-      and "'group_w' in z" in src['check_convergence.py'] and 'learned group weights' in open(f'{ROOT}/tools/make_summary_pdf.py').read()
-      and "selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int64_t *SBST, const stctx *ST)' in src['gibbs.py']
-      and "DATATYPES_EQUAL = 'learned'" in open(f'{DROOT}/docs/REPORT.md').read(),
-      "notebook DATATYPES_EQUAL = 'learned' and MFD_GR_TAU = 0.08 (2026-11-26, the user's choices; branch var-components): "
-      "each chain draws each data group's weight (Jeffreys' prior, Gamma(E/2, rate m/2) at every recorded draw; vc_build/"
-      "vc_apply: per-chain copies of the split weights, curve tables, bounds and the MFD term, the slip tables through the "
-      "kernel's thread-local sp_weight; one chain a kernel call; exact self-test selftest_learned); 'fixed' the old equal "
-      "weights; MFD_GR_TAU per sqrt(unit M) (gibbs.py and dispersed_starts.py --mfd-gr-tau-per, cru_common.gr_tau reads old "
-      "runs as per step); run name _dtlearned; R-hat and effective draws of the weights in the verdict; summary paragraph; "
-      "split/merge moves with the MFD term (splitmerge_run's ST, exact test selftest_splitmerge('mfdterm'))")
+      and '\ndef even_update(' in src['gibbs.py'] and "choices=['equal', 'learned', 'learned-equal', 'even']" in src['gibbs.py']
+      and src['gibbs.py'].count('ok &= selftest_learned()') == 1 and src['gibbs.py'].count('ok &= selftest_even()') == 1
+      and "mode='learned-equal', Es=2.0, Ep=1.0)" in src['gibbs.py']
+      and "ap.add_argument('--mfd-summary', action='store_true'" in src['gibbs.py'] and '\ndef mfd_summary(' in src['cru_common.py']
+      and '\ndef mfd_summary_bn(' in src['cru_common.py'] and "a += ['--mfd-summary']" in STEPS
+      and "'--group-weights', 'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']" in STEPS
+      and "summ_ = 'mfd_sum_T' in z.files" in open(f'{ROOT}/tools/block_fit.py').read()
+      and "str(z.get('group_mode', 'learned')) == 'even'" in src['check_convergence.py']
+      and "'--mfd-gr-tau-per'" in src['gibbs.py'] and '\ndef gr_tau(' in src['cru_common.py']
+      and "selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int64_t *SBST, const stctx *ST)' in src['gibbs.py'],
+      "notebook REWEIGHT = 'even' (2026-11-27, the user's names and choices; DATATYPES_EQUAL before, True read as 'fixed'): "
+      "'learned' (per-chain variance components, w_g ~ Gamma(E_g/2, rate m_g/2), 2026-11-26), 'learned-equal' (one shape, the "
+      "groups' mean E, for every group: each pulls by K/2 ln of its misfit, selftest_learned's variant), 'even' (OpenSHA's "
+      "even-fit rule over 75% of burn-in, 40 rounds, then frozen for every chain; RMS misfits sqrt(m/E) equalized, x2 a round, "
+      "x100 overall, the total sum E w conserved within the bounds; selftest_even), 'fixed', False; MFD_GR's MFD always scored "
+      "by the model's own b and N5 (MFD_GR_TAU out of the notebook, 'summary' in run_config; gibbs.py --mfd-summary: T0 and T1, "
+      "Aki's sufficient statistics, against their Gaussian under the catalogue's b, N5, N scaling through the partitioning, "
+      "cru_common.mfd_summary; two rows in the balance term's place; block_fit scores it; a number keeps the joint G-R term "
+      "for tests); run name _mfdsum, _rw<REWEIGHT>")
 
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
 MODEL_SETTINGS = [
-                  'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
+                  'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_GR', 'REWEIGHT', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
                   'SLIP_RATE_FACTOR', 'RUN_MINUTES', 'FLOOR']
 _rc = src['run_config.py']
 check('setup(globals())' in cells[0][1] and 'g.update(derived_settings(g))' in STEPS
@@ -639,7 +646,7 @@ for s_ in MODEL_SETTINGS:
 check(not _gaps, f'the {len(MODEL_SETTINGS)} model settings are each defined, recorded, in FIGURE_SETTINGS, in RUN_NAME, in the '
       'summary PDF and documented (the configuration cell\'s comment, REPORT.md, CLAUDE.md)' + (': ' + '; '.join(_gaps) if _gaps else ''))
 _pin = re.search(r'PIN=\((.*?)\)\s+#', open(f'{ROOT}/tools/run_quick_checks.sh').read(), re.S).group(1)
-_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'DATATYPES_EQUAL', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'MMIN', 'SLIP_SUM',
+_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'REWEIGHT', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'MMIN', 'SLIP_SUM',
                             'DOWN_THE_MIDDLE', 'FLOOR', 'RUN_PLAN', 'TARGETS')
              if f'{s_}=' not in _pin]
 check(not _unpinned, 'run_quick_checks.sh pins every setting its reference values depend on'

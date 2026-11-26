@@ -122,7 +122,10 @@ def convergence(name, floor, stats):
         cb, cl = z['mfd_gr_b'][:, w:], z['mfd_gr_level'][:, w:]
         row.update(ess_mfd_curve=float(min(ess(cb), ess(cl))),
                    rhat_mfd_curve=max(float(split_rhat(cb[:, :, None])[0]), float(split_rhat(cl[:, :, None])[0])))
-    if 'group_w' in z:                    # DATATYPES_EQUAL 'learned': each data group's weight, each chain's hyperparameter
+    if 'group_w' in z and str(z.get('group_mode', 'learned')) == 'even':   # REWEIGHT 'even': frozen
+        gw_ = z['group_w'][:, w:, :]                       # after its rounds, the same for every chain: nothing to converge
+        row.update(weights={str(n_): float(gw_[..., q].mean()) for q, n_ in enumerate(z['group_names'])})
+    elif 'group_w' in z:                  # REWEIGHT 'learned', 'learned-equal': each data group's weight, each chain's own
         gw_ = z['group_w'][:, w:, :]
         row.update(ess_weights=float(min(ess(gw_[..., q]) for q in range(gw_.shape[2]))),
                    rhat_weights=float(np.nanmax(split_rhat(gw_))),

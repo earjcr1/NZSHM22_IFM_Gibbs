@@ -153,8 +153,10 @@ def main():
     band = band if isinstance(band, (int, float)) and not isinstance(band, bool) else None   # the band's factor, or None
     mono = bool(cfg.get('mfd_monotonic'))
     mtau = cfg.get('mfd_gr_tau')                       # MFD_GR_TAU (2026-11-18): the bins scored jointly about each draw's G-R curve
+    msum = mtau == 'summary'                           # since 2026-11-27: MFD_GR's MFD scored by the model's own b and N5
+    mtau = None if msum else mtau
     gwts = bool(cfg.get('datatypes_equal'))            # DATATYPES_EQUAL (2026-11-18): the data types weighted to count equally
-    gwl = cfg.get('datatypes_equal') == 'learned'      # 'learned' (2026-11-26): each type's weight drawn with the rates
+    gwl = cfg.get('datatypes_equal') in ('learned', 'learned-equal', 'even')   # REWEIGHT (2026-11-26/27): weights set in the run
     mtau_unit = cfg.get('mfd_gr_tau_per') == 'unit'    # MFD_GR_TAU per sqrt(unit M) (2026-11-26); per step before
     mtau_step = (mtau * math.sqrt(0.1) if mtau_unit else mtau) if mtau else None   # a 0.1 step's tolerance, decades
     dsr = cfg.get('slip_along') or 'uniform'          # SLIP_ALONG_RUPTURE (2026-11-17): each rupture's slip along it
@@ -447,7 +449,7 @@ def main():
     gl_re = r'(slip|mfd|paleo) ([\d.]+) \(5-95% ([\d.]+)-([\d.]+); its uncertainties x ([\d.]+); misfit ([\d.]+) against ([\d.]+) expected\)'
     gwlv = {}                                          # DATATYPES_EQUAL 'learned': each group's weight, per replicate
     for t_ in (logs if gwl else []):
-        m_ = re.search(r'^learned group weights \(DATATYPES_EQUAL learned\): .*', t_, re.M)
+        m_ = re.search(r'^(?:learned group weights \((?:DATATYPES_EQUAL|REWEIGHT) [\w-]+\)|group weights after burn-in \(REWEIGHT even[^)]*\)): .*', t_, re.M)
         for g_, *v_ in (re.findall(gl_re, m_.group(0)) if m_ else []):
             gwlv.setdefault(g_, []).append(tuple(float(x) for x in v_))
     if gwl and not gwlv:

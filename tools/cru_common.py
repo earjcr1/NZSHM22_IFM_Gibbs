@@ -743,6 +743,63 @@ def gr_curves(P, rows, b, level):
     return R[None, :] * np.exp((level - np.log(m_c))[:, None] + shb)
 
 
+def mfd_summary(P, block='MFD', lowest=6.8, width=0.1, n_l=4001):
+    """MFD_GR (since 2026-11-27, the user's choice; "reading 2"): the MFD scored by the model's own b and N5, not bin by
+    bin. For a G-R family the maximum-likelihood b and level depend on the bins' rates y_j only through two sums (Aki's
+    estimator: the count and the mean magnitude), so the model's MFD is summarized by T0 = sum_j y_j (the rate of M >= the
+    lowest bin) and T1 = sum_j (M_j - Mbar) y_j (M_j the bin centres, Mbar the targets' mean magnitude), and scored against
+    the distribution of (T0, T1) that the catalogue's (b, N5, N scaling) uncertainty gives through NZSHM22's partitioning:
+    each draw's bins R_j exp(L + shape_j(b)) (gr_curves: b under its split normal, the level L = ln(s m / m_mid) under
+    mfd_gr.level_logpdf), the two sums' mean mu and covariance S computed exactly (they factor: e^L times b's part), and
+    the misfit the Gaussian (T - mu)' S^-1 (T - mu), 2 on average if the model's MFD is a catalogue draw. The bins' shape
+    is otherwise free. rows: the bin rows in magnitude order. Returns dict(rows, M, R, Mbar, C (2 x bins: T = C y), mu,
+    cov, W (W cov W' = I), B = W C and d = W mu (the two Gaussian rows over the bins' rates), and what bn() needs)."""
+    import mfd_gr as mg
+    rows, R, orig, lo = magnitude_bins(P, block, lowest, width)
+    if P.get('mfd_gr') is None or P.get('mfd_gr_shape') is None:
+        raise ValueError('the MFD summary needs a problem cleaned with MFD_GR (preliminaries.py --mfd-gr)')
+    M = np.asarray(lo, float) + width / 2
+    R = np.asarray(R, float)
+    Mbar = float((R * M).sum() / R.sum())
+    C = np.vstack([np.ones(len(R)), M - Mbar])
+    kn = mg.parse_knobs(P['mfd_gr'])
+    bg = np.asarray(P['mfd_gr_bgrid'], float)
+    sh = np.nan_to_num(np.asarray(P['mfd_gr_shape'], float)[rows], nan=-np.inf)   # bins x b grid
+    curve = R[:, None] * np.exp(sh)                      # each bin's rate at each b, at the level of the targets (L = 0)
+    tau = C @ curve                                      # T at L = 0, for each b: 2 x grid
+    if len(bg) > 1:
+        wb = np.exp(mg.b_logpdf(kn, bg) - mg.b_logpdf(kn, bg).max()) * np.gradient(bg)
+        wb /= wb.sum()
+    else:
+        wb = np.ones(1)
+    lpv, v_lo, v_hi, m_c = mg.level_logpdf(kn)
+    v = np.linspace(v_lo, v_hi, n_l)
+    pv = np.exp(lpv(v) - np.max(lpv(v))) * np.gradient(v)
+    pv /= pv.sum()
+    L = v - np.log(m_c)
+    e1, e2 = float(pv @ np.exp(L)), float(pv @ np.exp(2 * L))
+    mu = e1 * (tau @ wb)
+    cov = e2 * ((tau * wb) @ tau.T) - np.outer(mu, mu)
+    W = np.linalg.inv(np.linalg.cholesky(cov))
+    n5 = mg.n_of_b(kn, bg)
+    return dict(rows=rows, M=M, R=R, Mbar=Mbar, C=C, mu=mu, cov=cov, W=W, B=W @ C, d=W @ mu, bgrid=bg, tau=tau, n5=n5,
+                m_c=m_c, knobs=kn)
+
+
+def mfd_summary_bn(S, T):
+    """The b and N(M>=5) a G-R MFD through NZSHM22's partitioning would need to give the sums T (..., 2) of mfd_summary:
+    b from T1 / T0 (on b's grid, where the ratio is monotonic), then the level from T0; N5 = s m N(b) = m_mid e^L N(b).
+    NaN outside the grid's range. Returns (b, n5), each T's leading shape."""
+    T = np.asarray(T, float)
+    r = S['tau'][1] / S['tau'][0]
+    o = np.argsort(r)
+    rr = T[..., 1] / T[..., 0]
+    b = np.interp(rr, r[o], S['bgrid'][o], left=np.nan, right=np.nan)
+    t0 = np.interp(b, S['bgrid'], S['tau'][0])
+    n5 = S['m_c'] * (T[..., 0] / t0) * np.interp(b, S['bgrid'], S['n5'])
+    return b, n5
+
+
 def gr_tau(z):
     """MFD_GR_TAU as a run recorded it (an npz, or a dict): dict(tau, step, mean, per), the tolerance as given, per step
     and for the mean level, in decades, and its units ('unit': per sqrt(unit M), since 2026-11-26; 'step': before, when
@@ -1234,7 +1291,7 @@ def reference_list(specs, P):
 
 
 FIGURE_SETTINGS = (('MISFIT_SLIP', 'misfit_slip'), ('MISFIT_MFD', 'misfit_mfd'),
-                   ('MISFIT_PALEO', 'misfit_paleo'), ('MFD_MONOTONIC', 'mfd_monotonic'), ('MFD_GR', 'mfd_gr'), ('MFD_GR_TAU', 'mfd_gr_tau'), ('DATATYPES_EQUAL', 'datatypes_equal'), ('SLIP_ALONG_RUPTURE', 'slip_along'),
+                   ('MISFIT_PALEO', 'misfit_paleo'), ('MFD_MONOTONIC', 'mfd_monotonic'), ('MFD_GR', 'mfd_gr'), ('MFD_GR_TAU', 'mfd_gr_tau'), ('REWEIGHT', 'datatypes_equal'), ('SLIP_ALONG_RUPTURE', 'slip_along'),
                    ('CFM_TIMEFRAME', 'cfm_timeframe'),
                    ('CFM_TEMPLATE_RHO', 'cfm_template_rho'),
                    ('SLIP_RATE_FACTOR', 'slip_rate_factor'),

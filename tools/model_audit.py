@@ -28,6 +28,19 @@ The solution (the run's posterior mean rates, spikeslab/rates.csv, against the r
   P6  where the rate sits against where the ruptures are: count share and rate share by number of faults, length and
       cumulative rake change, at M >= 7.8;
   P7  for the faults flagged in P3-P5, their co-rupture partners by rate, the run's and NZSHM22's.
+The misfits' patterns (2026-11-27, the user's aim: misfits set only by the data and by what cannot be fitted, not by the
+rupture set's combinatorics), from the fit tables the notebook writes (fig_slip_map.txt, fig_paleo_map.txt) and the rates:
+  M1  slip rates: how far the posterior's misfit, ln(posterior / target), follows the prior's own profile (every
+      rupture its equal share R_b / n_b of its bin's target: the combinatorial edge-against-middle pull, Field et al.
+      2021), as a correlation (0 if the misfit owes nothing to it); how alike neighbouring subsections' misfits are
+      along each fault (lag-1 correlation; the share of neighbours on the same side, 50% if random); the Alpine
+      Fault's sections in order;
+  M2  the MFD: each bin's posterior mean total against the curve it is scored against (the G-R through the model's own
+      b and N5 under MFD_GR's summary; the targets otherwise), in log; the lag-1 correlation of those departures and
+      the longest run on one side (a "snake": long runs, correlation near 1);
+  M3  paleo sites: the share of site pairs within 50 km whose z have the same sign (50% if random), and the
+      correlation of their z.
+Last, one "patterns:" line with these numbers (also spikeslab/model_audit_patterns.json), for comparing runs.
 Written to RUN_DIR/spikeslab/model_audit.txt (or --out), and printed.
 """
 import argparse
@@ -433,6 +446,116 @@ class Audit:
                 self.say(f'      with {self.up[j][:36]:36s} ' + ', '.join(f'{n} {parts[n][j]:.1e}' for n in self.rates))
         self.say()
 
+    # ------------------------------------------------------------------------------------------- misfit patterns
+    def _prior_profile(self, sub):
+        """The prior's slip-rate profile at subsections sub: every kept rupture its equal share of its bin's target."""
+        from cru_common import magnitude_bins
+        rows, Rb, orig, lo = magnitude_bins(self.P)
+        kc = np.asarray(self.P['keep_cols'])
+        jb = np.floor((self.mag[kc] - lo[0]) / 0.1 + 1e-9).astype(int)
+        ok = (jb >= 0) & (jb < len(Rb))
+        nb = np.bincount(jb[ok], minlength=len(Rb)).astype(float)
+        rate = np.zeros(self.nr)
+        rate[kc[ok]] = np.asarray(Rb)[jb[ok]] / np.maximum(nb[jb[ok]], 1.0)
+        imp = np.bincount(self.idx, weights=(rate * self.slip * 1e3)[self.rup], minlength=len(self.F))
+        return imp[sub]
+
+    @staticmethod
+    def _lag1(groups, v):
+        """Lag-1 correlation of v between consecutive entries sharing a group, and the share of those pairs on the
+        same side of 0."""
+        a_, b_ = [], []
+        for g_ in np.unique(groups):
+            x = v[groups == g_]
+            a_.extend(x[:-1])
+            b_.extend(x[1:])
+        a_, b_ = np.array(a_), np.array(b_)
+        if len(a_) < 3:
+            return np.nan, np.nan, len(a_)
+        return float(np.corrcoef(a_, b_)[0, 1]), float(np.mean(np.sign(a_) == np.sign(b_))), len(a_)
+
+    def m1_slip(self):
+        import pandas as pd
+        self.say('M1  slip-rate misfit patterns (fig_slip_map.txt: posterior mean against target, mm/yr)')
+        t = pd.read_csv(os.path.join(self.run, 'spikeslab', 'fig_slip_map.txt'), skiprows=1).sort_values('subsection')
+        sub, tg, pm = t.subsection.values.astype(int), t.target.values, t.posterior_mean.values
+        ok = tg > 0.3
+        lr = np.log(np.maximum(pm, 1e-9) / np.maximum(tg, 1e-9))
+        imp = self._prior_profile(sub)
+        imp = imp * tg[ok].sum() / max(imp[ok].sum(), 1e-300)
+        lp = np.log(np.maximum(imp, 1e-9) / np.maximum(tg, 1e-9))
+        r_pb = float(np.corrcoef(lp[ok], lr[ok])[0, 1])
+        self.say(f'   the prior\'s own profile (each rupture its equal share of its bin) against the targets, ln ratio: rms '
+                 f'{np.sqrt(np.mean(lp[ok] ** 2)):.2f}; its correlation with the posterior\'s ln(mean / target): {r_pb:+.2f} '
+                 f'over the {ok.sum()} subsections with targets above 0.3 mm/yr (0 if the misfit owes nothing to the '
+                 'combinatorics)' + ('   <-- FLAG' if r_pb > 0.3 else ''))
+        if r_pb > 0.3:
+            self.flagged.append('M1 prior-profile correlation')
+        r1, same, npair = self._lag1(t.parent.values[ok], lr[ok])
+        self.say(f'   along each fault: neighbouring subsections\' ln(mean / target), lag-1 correlation {r1:+.2f}, on the same '
+                 f'side {100 * same:.0f}% ({npair} pairs; 50% if random); rms {np.sqrt(np.mean(lr[ok] ** 2)):.2f}')
+        alp = [p_ for p_ in pd.unique(t.parent) if str(p_).startswith('Alpine')]
+        if alp:
+            lon_ = np.array([_trace(self.F[int(i_)])[:, 0].mean() for i_ in t.subsection.values])
+            g_ = t.assign(lon=lon_)[t.parent.isin(alp)].groupby('parent', sort=False).agg(
+                tg=('target', 'mean'), pm=('posterior_mean', 'mean'), lon=('lon', 'mean')).sort_values('lon')
+            self.say('   the Alpine Fault, posterior over target by section, SW to NE: '
+                     + ', '.join(f'{n_.replace("Alpine: ", "")} {r_.pm / r_.tg:.2f}' for n_, r_ in g_.iterrows()))
+        self.patterns = dict(getattr(self, 'patterns', {}), slip_prior_r=r_pb, slip_lag1=r1, slip_same=same,
+                             slip_rms=float(np.sqrt(np.mean(lr[ok] ** 2))))
+        self.say()
+
+    def m2_mfd(self):
+        from cru_common import magnitude_bins
+        self.say('M2  MFD misfit pattern (posterior mean totals by bin)')
+        rows, Rb, orig, lo = magnitude_bins(self.P)
+        Rb, lo = np.asarray(Rb, float), np.asarray(lo, float)
+        r = np.asarray(self.rates['this run'])
+        jb = np.floor((self.mag - lo[0]) / 0.1 + 1e-9).astype(int)
+        okb = (jb >= 0) & (jb < len(Rb))
+        y = np.bincount(jb[okb], weights=r[okb], minlength=len(Rb))
+        if self.cfg.get('mfd_gr') and self.cfg.get('mfd_gr_tau') == 'summary':   # the G-R through the model's own b, level
+            from cru_common import mfd_summary, mfd_summary_bn
+            S = mfd_summary(self.P)
+            T = S['C'] @ y
+            b_, n5_ = mfd_summary_bn(S, T)
+            sh = np.nan_to_num(np.asarray(self.P['mfd_gr_shape'], float)[S['rows']], nan=-np.inf)
+            curve = Rb * np.exp(np.array([np.interp(b_, S['bgrid'], r_) for r_ in sh]))
+            curve *= T[0] / curve.sum()
+            what = f'the G-R through the model\'s own b {b_:.3f} and N(M>=5) {n5_:.2f} (MFD_GR\'s summary)'
+        else:
+            curve, what = Rb, 'the bins\' targets'
+        d = np.log(np.maximum(y, 1e-300) / curve)
+        sg = np.sign(d)
+        run_, best_ = 1, 1
+        for i in range(1, len(sg)):
+            run_ = run_ + 1 if sg[i] == sg[i - 1] else 1
+            best_ = max(best_, run_)
+        r1 = float(np.corrcoef(d[:-1], d[1:])[0, 1]) if len(d) > 3 else np.nan
+        snake = r1 > 0.6 and best_ >= len(d) // 3
+        self.say(f'   against {what}: ln(total / curve) by bin from M{lo[0]:.1f}: ' + ' '.join(f'{v:+.2f}' for v in d))
+        self.say(f'   lag-1 correlation {r1:+.2f}; longest run on one side {best_} of {len(d)} bins; rms '
+                 f'{np.sqrt(np.mean(d ** 2)):.2f}' + ('   <-- FLAG (a snake)' if snake else ''))
+        if snake:
+            self.flagged.append('M2 MFD snake')
+        self.patterns = dict(getattr(self, 'patterns', {}), mfd_lag1=r1, mfd_run=best_, mfd_rms=float(np.sqrt(np.mean(d ** 2))))
+        self.say()
+
+    def m3_paleo(self):
+        import pandas as pd
+        self.say('M3  paleo misfit pattern (fig_paleo_map.txt: z where the rate sits in each site\'s density)')
+        t = pd.read_csv(os.path.join(self.run, 'spikeslab', 'fig_paleo_map.txt'), skiprows=1)
+        xyz = _xyz(np.c_[t.lon.values, t.lat.values])
+        D = np.linalg.norm(xyz[:, None, :] - xyz[None, :, :], axis=2)
+        i, j = np.nonzero(np.triu(D < 50.0, 1))
+        z = t.z.values
+        same = float(np.mean(np.sign(z[i]) == np.sign(z[j]))) if len(i) else np.nan
+        rz = float(np.corrcoef(z[i], z[j])[0, 1]) if len(i) > 3 else np.nan
+        self.say(f'   {len(i)} site pairs within 50 km: same sign {100 * same:.0f}% (50% if random), correlation of z {rz:+.2f}; '
+                 f'rms z {np.sqrt(np.mean(z ** 2)):.2f} over {len(z)} sites')
+        self.patterns = dict(getattr(self, 'patterns', {}), paleo_same=same, paleo_r=rz)
+        self.say()
+
     def run_all(self):
         self.say(f'model audit of {self.run}')
         self.say(f'rupture set {self.rd}: {self.nr:,} ruptures, {len(self.F):,} subsections, {len(self.up)} faults; rates: '
@@ -440,13 +563,17 @@ class Audit:
         self.say()
         for f in (self.s1_cleaning, self.s2_strips, self.s3_parallel, self.s4_crowding, self.s5_targets,
                   self.p1_concentration, self.p2_connections, self.p3_participation, self.p4_cumulant, self.p5_bvalues,
-                  self.p6_shares, self.p7_partners):
+                  self.p6_shares, self.p7_partners, self.m1_slip, self.m2_mfd, self.m3_paleo):
             try:
                 f()
             except Exception as e:                       # one check failing does not stop the others
                 self.say(f'   ({f.__name__} failed: {type(e).__name__}: {e})')
                 self.say()
         os.makedirs(os.path.dirname(self.out), exist_ok=True)
+        if getattr(self, 'patterns', None):            # one line for comparing runs, and model_audit_patterns.json
+            pt = self.patterns
+            self.say('patterns: ' + ', '.join(f'{k} {v:+.3f}' if isinstance(v, float) else f'{k} {v}' for k, v in pt.items()))
+            json.dump(pt, open(os.path.join(os.path.dirname(self.out), 'model_audit_patterns.json'), 'w'), indent=1)
         open(self.out, 'w').write('\n'.join(self.lines) + '\n')
         print(f'wrote {self.out}')
 

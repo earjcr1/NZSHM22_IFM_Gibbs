@@ -81,15 +81,14 @@ def setup(g):
            'give the smallest magnitude kept, 6.8 (the lowest bin) or above, on the bins\' 0.1 steps')
     _check(isinstance(g.get('CSEP_REGION', False), bool), 'CSEP_REGION', g.get('CSEP_REGION'),
            'use True (the subsections and ruptures entirely outside the CSEP region left out) or False')
-    _check(g['DATATYPES_EQUAL'] in ('learned', 'fixed', False) or g['DATATYPES_EQUAL'] is True, 'DATATYPES_EQUAL',
-           g['DATATYPES_EQUAL'], "use 'learned' (each data type's weight drawn with the rates, per chain), 'fixed' (the "
-           "types counting equally, a third of their effective measurements each; True as before) or False")
-    if g['DATATYPES_EQUAL'] is True:                      # True: the fixed weights, as before 2026-11-26
-        g['DATATYPES_EQUAL'] = 'fixed'
-    tau = g['MFD_GR_TAU']
-    _check(tau is None or (num(tau) and tau > 0), 'MFD_GR_TAU', tau,
-           'give the G-R shape\'s tolerance above 0, in decades per sqrt(unit of magnitude) (0.08: about 0.025 a 0.1 '
-           'step), or None for each bin by its own PDF')
+    _check(g['REWEIGHT'] in ('learned', 'learned-equal', 'even', 'fixed', False), 'REWEIGHT', g['REWEIGHT'],
+           "use 'learned' (each data type's weight drawn with the rates, per chain, its pull set by its number of "
+           "measurements), 'learned-equal' (drawn, every type the same pull), 'even' (OpenSHA's even-fit reweighting in "
+           "burn-in, then frozen), 'fixed' (the types counting equally, fixed) or False")
+    tau = g['MFD_GR_TAU']                                 # out of the notebook since 2026-11-27: 'summary' (run_config)
+    _check(tau is None or tau == 'summary' or (num(tau) and tau > 0), 'MFD_GR_TAU', tau,
+           "'summary' (the model's own b and N5), a G-R tolerance above 0 in decades per sqrt(unit of magnitude), or None "
+           "for each bin by its own PDF (tests)")
     g['PLATE_LIMITS'] = f"{g['SLIP_RATE_FACTOR']:g}" if g['PLATE_RATE'] else None   # as gibbs.py --plate-rate takes it
     _check(num(g['RUN_MINUTES']) and g['RUN_MINUTES'] > 0, 'RUN_MINUTES', g['RUN_MINUTES'], 'give the run\'s length in minutes')
     from run_plan import TARGETS
@@ -158,11 +157,11 @@ def record_config(**more):
             misfit=g['MISFIT'], misfit_slip=g['MISFIT_SLIP'], misfit_mfd=g['MISFIT_MFD'],
             mfd_gr=g['MFD_GR'] and g['MFD_GR_SPEC'], misfit_paleo=g['MISFIT_PALEO'], mfd_monotonic=g['MFD_MONOTONIC'],
             mfd_gr_tau=g['MFD_GR_TAU'] if g['MFD_GR'] else None, slip_along=g['SLIP_ALONG_RUPTURE'],
-            mfd_gr_tau_per='unit' if g['MFD_GR'] and g['MFD_GR_TAU'] is not None else None,   # since 2026-11-26
+            mfd_gr_tau_per='unit' if g['MFD_GR'] and isinstance(g['MFD_GR_TAU'], (int, float)) else None,   # since 2026-11-26
             moment_constant=g.get('MOMENT_CONSTANT', 9.05),
             csep_region=g.get('CSEP_REGION', False),
             junction_cuts=g.get('JUNCTION_CUTS'), mmin=g.get('MMIN', 6.8),   # CSEP_REGION (2026-11-26); off for notebooks from before it
-            datatypes_equal=g['DATATYPES_EQUAL'],
+            datatypes_equal=g['REWEIGHT'],   # REWEIGHT since 2026-11-27 (the key kept for older runs' readers)
             plate_rate=g['PLATE_RATE'] and g['SLIP_RATE_FACTOR'] or None, paleo_misfit=g['PALEO_MISFIT'],
             mfd_misfit=g['MFD_MISFIT'], slip_misfit=g['SLIP_MISFIT'], cfm_sliprates=g['CFM_SLIPRATES'], cfm_file=g['CFM_CSV'],
             cfm_pref='mode', cfm_rounding=False, cfm_timeframe=g['CFM_TIMEFRAME'] and g['CFM_SLIPRATES'],
@@ -452,10 +451,12 @@ def _terms(gibbs=False):
         a += ['--slip-misfit', g['SLIP_MISFIT']] + ([] if gibbs else ['--slip-block', g['SLIP_BLOCK']])
     if g['MFD_MONOTONIC']:
         a += ['--mfd-monotonic']
-    if gibbs and g['DATATYPES_EQUAL']:                   # each data type's log likelihood weighted (the sampler only):
-        a += ['--group-weights', 'learned' if g['DATATYPES_EQUAL'] == 'learned' else 'equal']   # learned or fixed
-    if gibbs and g['MFD_GR'] and g['MFD_GR_TAU'] is not None:   # the bins jointly about each draw's G-R curve (the sampler only:
-        a += ['--mfd-gr-tau', g['MFD_GR_TAU']]                   # the starts' polish scores each bin by its own PDF)
+    if gibbs and g['REWEIGHT']:                          # each data type's log likelihood weighted (the sampler only)
+        a += ['--group-weights', 'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']]
+    if gibbs and g['MFD_GR'] and g['MFD_GR_TAU'] == 'summary':   # the model's own b and N5 (the sampler only: the starts'
+        a += ['--mfd-summary']                                   # polish scores each bin by its own PDF)
+    elif gibbs and g['MFD_GR'] and g['MFD_GR_TAU'] is not None:  # the bins jointly about each draw's G-R curve (tests)
+        a += ['--mfd-gr-tau', g['MFD_GR_TAU']]
     if g['PLATE_RATE']:
         a += ['--plate-rate', g['PLATE_LIMITS']]
     if g['SLIP_SUM']:
@@ -485,7 +486,7 @@ def starts_args():
     chains = g['RUN_PLAN']['chains'] if g['RUN_PLAN'] is not None else run_plan.CHAINS_PER_THREAD * g['THREADS']
     a = ['--problem', 'cru_clean.npz', '--chains', chains, '--seed', replicate_seed(1000),   # every chain a prior draw
          '--workers', g['THREADS'], '--out', 'starts.npy', '--floor', 10.0 ** g['FLOOR'], '--bins-block', g['BIN_BLOCK']]
-    if g['MFD_GR'] and g['MFD_GR_TAU'] is not None:      # the prior draws on a G-R curve, as the sampler scores the bins
+    if g['MFD_GR'] and g['MFD_GR_TAU'] not in (None, 'summary'):   # the prior draws on a G-R curve, as the sampler scores the bins
         a += ['--mfd-gr-tau', g['MFD_GR_TAU']]
     fit = _terms()
     if fit or g['CFM_SLIPRATES']:                       # the polish: the run's model space, not NNLS's

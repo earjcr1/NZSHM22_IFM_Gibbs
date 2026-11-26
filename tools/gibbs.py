@@ -2309,6 +2309,61 @@ def _vc_shared(T, k, shared):
 VC_GROUPS = ('slip', 'mfd', 'paleo')
 
 
+EVEN_MAX_STEP, EVEN_MAX_TOTAL, EVEN_ADAPT_SHARE, EVEN_ROUNDS = 2.0, 100.0, 0.75, 40
+LEARNED_MODES = ('learned', 'learned-equal', 'even')   # --group-weights modes with weights set in the run (T.vc)
+
+
+def gamma_trunc(g, a, r, lo, hi):
+    """Draws from Gamma(shape a, rate r) truncated to [lo, hi], exactly, by the inverse of its CDF (broadcast a, r); in
+    the upper tail by the survival function, so that a draw far into it keeps its precision. REWEIGHT 'learned-equal'
+    (2026-11-27): Jeffreys' prior 1/w on [lo, hi], proper, so that a group whose misfit the rates can drive to 0 (MFD_GR's
+    two sums, or the bins) cannot take an unbounded weight."""
+    from scipy.special import gammainc, gammaincc, gammaincinv, gammainccinv
+    a, r = np.broadcast_arrays(np.asarray(a, float), np.maximum(np.asarray(r, float), 1e-300))
+    u = g.random(a.shape)
+    F_lo, F_hi = gammainc(a, r * lo), gammainc(a, r * hi)
+    S_lo, S_hi = gammaincc(a, r * lo), gammaincc(a, r * hi)
+    up = F_lo > 0.5                                       # the interval in the upper tail: through the survival function
+    with np.errstate(all='ignore'):
+        w_lo = gammaincinv(a, F_lo + u * (F_hi - F_lo)) / r
+        w_up = gammainccinv(a, S_lo - u * (S_lo - S_hi)) / r
+    w = np.where(up, w_up, w_lo)
+    w = np.where(np.isfinite(w), w, np.where(up, hi, lo))
+    return np.clip(w, lo, hi)
+
+
+def even_update(ev, gm, E, rec, n_burn):
+    """REWEIGHT 'even' (2026-11-27, the user's choice; OpenSHA's ReweightEvenFitSimulatedAnnealing, as NZSHM22 ran it):
+    the data groups' weights adjusted during burn-in so that every group fits about equally well, then frozen, the same for
+    every chain (so the chains share one posterior, the likelihood with those weights). Each group's fit is its RMS misfit,
+    q_g = sqrt(m_g / E_g) (m_g its misfit as fitted, unweighted, E_g its expected value: 1 for every group fitting as its
+    uncertainties say; OpenSHA's RMSE quantity), averaged over the chains and the recorded draws of a round; after each
+    round, as OpenSHA does with its square root (USE_SQRT_FOR_TARGET_RATIOS): w_g <- w_g sqrt(q_g / mean_g q), each
+    round's factor within [1/EVEN_MAX_STEP, EVEN_MAX_STEP], each weight within [1/EVEN_MAX_TOTAL, EVEN_MAX_TOTAL] of its
+    start, 1, and the total weight sum_g E_g w_g conserved. Rounds of n_burn x EVEN_ADAPT_SHARE / EVEN_ROUNDS recorded
+    draws over the first EVEN_ADAPT_SHARE of burn-in; the rest of burn-in runs at the final weights. Returns the weights."""
+    stop = int(EVEN_ADAPT_SHARE * n_burn)
+    if rec >= stop:
+        return ev['w']
+    ev['acc'] += np.mean(gm, 0) / E
+    ev['cnt'] += 1
+    if ev['cnt'] >= max(1, stop // EVEN_ROUNDS) or rec == stop - 1:
+        q = np.sqrt(np.maximum(ev['acc'] / ev['cnt'], 1e-300))
+        f = np.clip(np.sqrt(q / q.mean()), 1.0 / EVEN_MAX_STEP, EVEN_MAX_STEP)
+        w = ev['w'] * f
+        lo_, hi_ = 1.0 / EVEN_MAX_TOTAL, EVEN_MAX_TOTAL
+        tot = lambda c_: E @ np.clip(c_ * w, lo_, hi_) - E.sum()   # the total within the bounds, rising in c
+        c0_, c1_ = lo_ / w.max(), hi_ / w.min()           # all at the floor, all at the ceiling: the total brackets E.sum()
+        for _ in range(200):                              # bisection in log c: the factor conserving the total, bounds held
+            cm_ = math.sqrt(c0_ * c1_)
+            c0_, c1_ = (cm_, c1_) if tot(cm_) < 0 else (c0_, cm_)
+        ev['w'] = np.clip(math.sqrt(c0_ * c1_) * w, lo_, hi_)
+        ev['acc'][:] = 0.0
+        ev['cnt'] = 0
+        ev['rounds'] += 1
+    return ev['w']
+
+
 def vc_build(T, K):
     """DATATYPES_EQUAL 'learned' (2026-11-26, the user's choice; Fukuda & Johnson 2010's variance components): each chain's
     own weight w_g on each data group's log likelihood (the slip rates with the summed slip rates, the MFD bins, the paleo
@@ -2321,7 +2376,12 @@ def vc_build(T, K):
     sp_ = T.vc_spec
     names = [g_ for g_ in VC_GROUPS if g_ in sp_['rows']]
     gi = {g_: i for i, g_ in enumerate(names)}
-    vc = dict(names=names, gi=gi, E=np.array([float(sp_['E'][g_]) for g_ in names]), w=np.ones((K, len(names))),
+    E_ = np.array([float(sp_['E'][g_]) for g_ in names])
+    mode = str(sp_.get('mode', 'learned'))               # 'learned', 'learned-equal' (one shape for every group) or 'even'
+    vc = dict(names=names, gi=gi, E=E_, w=np.ones((K, len(names))), mode=mode,
+              shape=np.full(len(names), E_.mean()) if mode == 'learned-equal' else E_.copy(),   # each Gamma's 2 x shape
+              even=dict(acc=np.zeros(len(names)), cnt=0, w=np.ones(len(names)), rounds=0) if mode == 'even' else None,
+              wlim=sp_.get('wlim', (1.0 / EVEN_MAX_TOTAL, EVEN_MAX_TOTAL) if mode == 'learned-equal' else None),
               rows=[np.asarray(sp_['rows'][g_], np.int64) for g_ in names],
               a0=float(sp_.get('a0', 0.0)), b0=float(sp_.get('b0', 0.0)))   # the weights' Gamma prior (0, 0: Jeffreys')
     rg = np.full(T.N, -1, np.int64)                      # each row's group (-1: none, such as a constraint's)
@@ -3429,6 +3489,10 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
         sm_wk = np.asarray(SMr.get('wk', np.ones(len(SMr['rows']))), float)
     if getattr(T, 'split', None) is not None and 'exact_moments' in T.split:   # --slip-misfit exact, for block_fit.py
         tr['slip_exact_expect'] = np.array(T.split['exact_moments'][:2])
+    if getattr(T, 'msum', None) is not None:             # --mfd-summary: what report() and readers need for b and N5
+        for k_ in ('tau', 'bgrid', 'n5', 'mu', 'cov', 'C', 'R', 'M'):
+            tr['mfd_sum_' + k_] = np.asarray(T.msum[k_])
+        tr['mfd_sum_m_c'], tr['mfd_sum_b_knobs'] = float(T.msum['m_c']), np.asarray(T.msum['knobs']['b'])
     if MFr is not None and MFr.get('pdf'):               # MFD_GR: each bin's curve and its misfit's moments, for block_fit.py
         for k_ in ('th', 'best', 'sd', 'E', 'V'):
             tr['mfd_pdf_' + k_] = np.asarray(MFr[k_])
@@ -3558,7 +3622,15 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
             y = y.copy()
             y[:, pr_] /= PMr['eps']
             Rd = y - Dd
-        if MFr is not None and MFr.get('joint'):             # --mfd-gr-tau: the bins' misfit about each chain's G-R curve
+        if MFr is not None and MFr.get('summary'):           # --mfd-summary: the two rows' Gaussian, and the sums themselves
+            mr_, fr_ = MFr['rows'], T.msum['frows']
+            tr.setdefault('mfd_misfit', np.zeros((K, n_rec)))[:, rec] = np.sum(R[:, fr_] ** 2, 1) / T.sigma ** 2
+            Lc_ = np.linalg.cholesky(T.msum['cov'])
+            tr.setdefault('mfd_sum_T', np.zeros((K, n_rec, 2)))[:, rec] = (R[:, fr_] + T.d[fr_]) @ Lc_.T
+            y = y.copy()
+            y[:, mr_] /= MFr['eps']
+            Rd = y - Dd
+        elif MFr is not None and MFr.get('joint'):           # --mfd-gr-tau: the bins' misfit about each chain's G-R curve
             mr_ = MFr['rows']
             tr.setdefault('mfd_misfit', np.zeros((K, n_rec)))[:, rec] = mjoint_value(T.mstep, R)
             y = y.copy()
@@ -3632,10 +3704,16 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
                 gm_[:, vc_['gi']['mfd']] += b_m * tr['mfd_misfit'][:, rec]
             if T.slip_sum is not None and 'slip' in vc_['gi']:
                 gm_[:, vc_['gi']['slip']] += tr['slip_sum'][:, rec]
-            wd_ = g.gamma(vc_['a0'] + vc_['E'][None, :] / 2.0, 1.0 / np.maximum(vc_['b0'] + gm_ / 2.0, 1e-300))
+            if vc_['mode'] == 'even':                        # REWEIGHT 'even': OpenSHA's even-fit rule, one set for every chain
+                wd_ = np.tile(even_update(vc_['even'], gm_, vc_['E'], rec, n_burn), (K, 1))
+            elif vc_.get('wlim') is not None:                # 'learned-equal': the groups' mean E, the prior truncated
+                wd_ = gamma_trunc(g, vc_['a0'] + vc_['shape'][None, :] / 2.0, vc_['b0'] + gm_ / 2.0, *vc_['wlim'])
+            else:                                            # 'learned': shape E_g / 2
+                wd_ = g.gamma(vc_['a0'] + vc_['shape'][None, :] / 2.0, 1.0 / np.maximum(vc_['b0'] + gm_ / 2.0, 1e-300))
             for k_ in range(K):
                 vc_apply(T, k_, wd_[k_])
             tr.setdefault('group_w', np.zeros((K, n_rec, len(vc_['names']))))[:, rec] = wd_
+            tr['group_mode'] = vc_['mode']
             tr.setdefault('group_misfit', np.zeros((K, n_rec, len(vc_['names']))))[:, rec] = gm_
         if T.mstep is not None and not T.mstep.get('joint'):   # --mfd-step-sd: the MFD steps' term, on its own
             tr.setdefault('mfd_step', np.zeros((K, n_rec)))[:, rec] = mstep_value(T.mstep, R)
@@ -3798,7 +3876,19 @@ def report(tr, burn, thin, names=None):
         print(f'soft band (--log-band; its chi2-equivalent, sum (log10(prediction / target) / tau)^2): {v.mean():.1f} on average (5-95% '
               f'{np.quantile(v, .05):.1f}-{np.quantile(v, .95):.1f}), not counted in chi2 above; rows predicted beyond its '
               f'tau of their targets: {o.mean():.1f} per draw')
-    if 'mfd_gr_b' in tr and 'mfd_pdf_rows' in tr:    # --mfd-gr-tau: the bins about each draw's G-R curve, and its b and level
+    if 'mfd_sum_T' in tr:                            # --mfd-summary: the model's own b and N5, and their misfit
+        from cru_common import mfd_summary_bn
+        v = tr['mfd_misfit'][:, nb:]
+        S_ = dict(tau=tr['mfd_sum_tau'], bgrid=tr['mfd_sum_bgrid'], n5=tr['mfd_sum_n5'], m_c=float(tr['mfd_sum_m_c']))
+        bb_, nn_ = mfd_summary_bn(S_, tr['mfd_sum_T'][:, nb:])
+        q_ = lambda x: (f'{np.nanmedian(x):.3f} (5-95% {np.nanquantile(x, .05):.3f}-{np.nanquantile(x, .95):.3f}'
+                        + (f'; {int(np.isnan(x).sum())} draws outside b\'s grid' if np.isnan(x).any() else '') + ')')
+        kn_ = dict(b=tuple(float(x_) for x_ in tr['mfd_sum_b_knobs']))
+        print(f'MFD summary misfit (--mfd-summary): {v.mean():.2f} on average (5-95% {np.quantile(v, .05):.2f}-'
+              f'{np.quantile(v, .95):.2f}; 2 if the model\'s MFD were a catalogue draw), in the likelihood in place of the bins\' '
+              f'own PDFs; the model\'s b {q_(bb_)} against the catalogue\'s {kn_["b"][0]:g}/{kn_["b"][1]:g}/{kn_["b"][2]:g} '
+              f'(10/50/90%), its N(M>=5) {q_(nn_)} per year (the G-R through NZSHM22\'s partitioning that gives its T0 and T1)')
+    elif 'mfd_gr_b' in tr and 'mfd_pdf_rows' in tr:  # --mfd-gr-tau: the bins about each draw's G-R curve, and its b and level
         v, bb, lv = tr['mfd_misfit'][:, nb:], tr['mfd_gr_b'][:, nb:], np.exp(tr['mfd_gr_level'][:, nb:])
         q_ = lambda x: f'{np.mean(x):.3f} (5-95% {np.quantile(x, .05):.3f}-{np.quantile(x, .95):.3f})'
         print(f'MFD misfit (--mfd-gr-tau {float(tr["mfd_gr_tau"]):g}'
@@ -3821,7 +3911,9 @@ def report(tr, burn, thin, names=None):
             parts_.append(f'{nm_} {w_.mean():.3f} (5-95% {np.quantile(w_, .05):.3f}-{np.quantile(w_, .95):.3f}; its '
                           f'uncertainties x {1 / np.sqrt(w_.mean()):.2f}; misfit {gm_[:, :, q_].mean():.1f} against '
                           f'{float(tr["group_expect"][q_]):.1f} expected)')
-        print('learned group weights (DATATYPES_EQUAL learned): ' + '; '.join(parts_))
+        md_ = str(tr.get('group_mode', 'learned'))
+        print(('group weights after burn-in (REWEIGHT even, frozen at the end of its rounds): ' if md_ == 'even' else
+               f'learned group weights (REWEIGHT {md_}): ') + '; '.join(parts_))
         if 'mfd_gr_tau' in tr and 'mfd' in list(tr['group_names']):
             w_ = gw_[:, :, list(tr['group_names']).index('mfd')]
             te_ = float(tr['mfd_gr_tau']) / np.sqrt(w_)
@@ -5401,7 +5493,45 @@ def selftest_groupweights(backends=('c', 'numpy'), ws=0.4, wp=3.0):
     return bool(ok)
 
 
-def selftest_learned(threads=(1, 2)):
+def selftest_even():
+    """REWEIGHT 'even' (even_update), deterministically: three groups whose misfit per expected value falls as their weight
+    rises, m_g / E_g = r_g / w_g, so that equal RMS misfits need w_g proportional to r_g; after the rounds the weights should
+    be that, scaled so that sum E_g w_g = sum E_g, every RMS misfit equal; each round's factor within x2; nothing changing
+    after the adaptation stops; and a group out of reach (r 1e5) held at the x100 bound."""
+    ok = True
+    for r, E in ((np.array([4.0, 0.5, 1.0]), np.array([439.0, 18.0, 87.0])),
+                 (np.array([1e5, 1.0, 1.0]), np.array([10.0, 10.0, 10.0]))):
+        ev = dict(acc=np.zeros(3), cnt=0, w=np.ones(3), rounds=0)
+        n_burn, prev, step_ok = 4000, np.ones(3), True
+        for rec in range(n_burn + 50):
+            w = ev['w'].copy()
+            gm = (E * r / w)[None, :].repeat(2, 0)
+            w_new = even_update(ev, gm, E, rec, n_burn)
+            if not np.allclose(w_new, prev):
+                step_ok &= bool(np.all(w_new / prev <= EVEN_MAX_STEP * (1 + 1e-9) * EVEN_MAX_STEP)
+                                and np.all(w_new / prev >= 1 / (EVEN_MAX_STEP ** 2 * (1 + 1e-9))))
+                prev = w_new.copy()
+            if rec == int(EVEN_ADAPT_SHARE * n_burn):
+                w_stop = w_new.copy()
+        frozen = np.array_equal(w_stop, ev['w'])
+        cons = abs(E @ ev['w'] - E.sum()) < 1e-9 * E.sum()   # exactly, whatever the bounds hold
+        if r.max() < 1e4:
+            target = r * E.sum() / (E @ r)
+            q = np.sqrt(r / ev['w'])
+            good = np.allclose(ev['w'], target, rtol=2e-2) and q.std() / q.mean() < 1e-2
+            what = f'weights {np.round(ev["w"], 4)} against {np.round(target, 4)}; RMS misfits {np.round(q, 4)}'
+        else:
+            lo_ = 1.0 / EVEN_MAX_TOTAL               # the others at their floor, the first taking the rest of the total
+            good = np.allclose(ev['w'][1:], lo_) and abs(ev['w'][0] - (E.sum() - E[1:].sum() * lo_) / E[0]) < 1e-9
+            what = f'weights {np.round(ev["w"], 4)} (the others at the 1/{EVEN_MAX_TOTAL:g} bound)'
+        print(f'   even reweighting, {ev["rounds"]} rounds: {what}; total conserved: {"yes" if cons else "NO"}; frozen after '
+              f'the rounds: {"yes" if frozen else "NO"}; steps bounded: {"yes" if step_ok else "NO"}')
+        ok &= bool(good and cons and frozen and step_ok)
+    print('SELFTEST (even reweighting) ' + ('PASSED' if ok else 'FAILED'))
+    return ok
+
+
+def selftest_learned(threads=(1, 2), mode='learned', Es=1.0, Ep=1.0):
     """--group-weights learned (DATATYPES_EQUAL 'learned'), as main() sets it up: selftest_groupweights' two spike-and-slab
     rates with swap moves, a Gaussian (slip) row and a paleo row's tabulated misfit, each group's weight w_g drawn per
     chain given its misfit m_g; with a Gamma(a0, b0) prior on each weight (1, 1 here: Jeffreys' (0, 0), the default, is
@@ -5410,8 +5540,17 @@ def selftest_learned(threads=(1, 2)):
     kernel's thread-local tables and weights); the recorded misfits unweighted."""
     from scipy.special import betaln
     from paleo_misfit import PALEO_EPS, tables
-    a0, b0, Es, Ep = 1.0, 1.0, 1.0, 1.0
-    print(f'learned group weights (--group-weights learned): Gamma({a0:g}, {b0:g}) prior, E slip {Es:g}, paleo {Ep:g}; '
+    from scipy.special import gammainc, gammaln
+    a0, b0 = 1.0, 1.0
+    ks, kp = (Es, Ep) if mode == 'learned' else ((Es + Ep) / 2,) * 2   # 'learned-equal': one shape, the groups' mean E
+    wl = (0.0, np.inf) if mode == 'learned' else (0.5, 2.0)   # 'learned-equal': the prior truncated (here to [0.5, 2],
+                                                              # narrow enough to bite; in runs [1/100, 100])
+
+    def zint(a_, r_):                                  # the integral of w^(a-1) e^(-r w) over [lo, hi]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            return np.nan_to_num(np.exp(gammaln(a_) - a_ * np.log(r_)) * (gammainc(a_, r_ * wl[1]) - gammainc(a_, r_ * wl[0])))
+    print(f'learned group weights (--group-weights {mode}): Gamma({a0:g}, {b0:g}) prior, E slip {Es:g}, paleo {Ep:g}'
+          + (f', both shapes {ks:g}' if mode != 'learned' else '') + '; '
           'spike-and-slab with swaps vs a grid integral')
     ok = True
     site = dict(name='test', section=0, best=0.03, sd=0.009, q=np.array([0.012, 0.019, 0.034, 0.05]))
@@ -5441,11 +5580,13 @@ def selftest_learned(threads=(1, 2)):
 
     def Lb(m1, m2):
         ms_, mp_ = parts(m1, m2)
-        return (b0 + ms_ / 2) ** -(a0 + Es / 2) * (b0 + mp_ / 2) ** -(a0 + Ep / 2)
+        return zint(a0 + ks / 2, b0 + ms_ / 2) * zint(a0 + kp / 2, b0 + mp_ / 2)
 
     def Ew(m1, m2):
         ms_, mp_ = parts(m1, m2)
-        return (a0 + Es / 2) / (b0 + ms_ / 2), (a0 + Ep / 2) / (b0 + mp_ / 2)
+        with np.errstate(invalid='ignore', divide='ignore'):   # 0 / 0 where the likelihood is 0 (a rate of 0 at the site)
+            return (np.nan_to_num(zint(a0 + ks / 2 + 1, b0 + ms_ / 2) / zint(a0 + ks / 2, b0 + ms_ / 2)),
+                    np.nan_to_num(zint(a0 + kp / 2 + 1, b0 + mp_ / 2) / zint(a0 + kp / 2, b0 + mp_ / 2)))
     L1, L2, L12 = Lb(10 ** u[0], 0.0), Lb(0.0, 10 ** u[1]), Lb(M1, M2) * gw[0][:, None] * gw[1][None, :]
     w10, w01, w11 = pg[1] * (gw[0] @ L1), pg[1] * (gw[1] @ L2), pg[2] * L12.sum()
     W_ = w10 + w01 + w11
@@ -5467,7 +5608,8 @@ def selftest_learned(threads=(1, 2)):
         T.lw = dict(W=np.zeros(2), LD=np.zeros(2), DY=np.ascontiguousarray(dv), rows=np.array([], np.int64), tau=None,
                     PM=dict(pm))
         T.vc_spec = dict(rows={'slip': np.array([0]), 'paleo': np.array([1])}, E={'slip': Es, 'paleo': Ep},
-                         pm_tg=np.array([VC_GROUPS.index('paleo')]), a0=a0, b0=b0)
+                         pm_tg=np.array([VC_GROUPS.index('paleo')]), a0=a0, b0=b0, mode=mode,
+                         wlim=None if mode == 'learned' else wl)
         K, sw = 8, 40000
         tr = sample(T, np.tile([0.04, 0.0], (K, 1)), sw, sw // 10, 1, 'c', th, 41, monitor=(0, 1), verbose=False,
                     keep_samples=False, swaps=True)
@@ -5499,7 +5641,7 @@ def selftest_learned(threads=(1, 2)):
                     and np.all(np.isfinite(rec_[~pos])) and np.all(rec_[~pos] > rec_[pos].max()))
         ok &= ok_m
         print(f'   threads {th}: misfits recorded unweighted: ' + ('yes' if ok_m else 'NO'))
-    print('SELFTEST (learned group weights)', 'PASSED' if ok else 'FAILED')
+    print('SELFTEST (learned group weights' + ('' if mode == 'learned' else f', {mode}') + ')', 'PASSED' if ok else 'FAILED')
     return bool(ok)
 
 
@@ -5942,7 +6084,9 @@ def vc_spec(T, P, GL, pm_rows, mf_rows, a):
     if 'paleo' in E and pm_rows is not None:
         E['paleo'] += float(np.sum(T.lw['PM']['E'])) - len(pm_rows)
     if 'mfd' in E and mf_rows is not None and a.mfd_misfit == 'pdf':
-        E['mfd'] += float(np.sum(T.lw['MF']['E'])) - len(mf_rows)
+        E['mfd'] += float(np.sum(T.lw['MF']['E'])) - len(mf_rows)   # --mfd-summary: 2
+    if 'mfd' in E and getattr(T, 'msum', None) is not None:   # --mfd-summary: the group's rows are the two summary rows
+        rows['mfd'] = np.asarray(T.msum['frows'], np.int64)
     pm_tg = None
     PM = None if T.lw is None else T.lw.get('PM')
     if PM is not None:
@@ -6222,6 +6366,12 @@ def main():
                          'prediction an order of magnitude off is unlikely and two orders far more so (each section still one '
                          'measurement; spike-and-slab, each slip-rate prediction kept above zero); \'log10\', the log10 '
                          'Gaussian alone')
+    ap.add_argument('--mfd-summary', action='store_true',
+                    help="MFD_GR (since 2026-11-27): the MFD scored by the model's own b and N5, not bin by bin: the bins' "
+                         "rates summed to T0 (the rate above the lowest bin) and T1 (magnitude-weighted), scored by the "
+                         "Gaussian of (T0, T1) that the catalogue's b, N5 and N scaling give through NZSHM22's partitioning "
+                         "(cru_common.mfd_summary), two rows after the data's; the bins' own PDFs out of the likelihood. "
+                         "Needs --mfd-misfit pdf (a problem cleaned with --mfd-gr); not with --mfd-gr-tau")
     ap.add_argument('--mfd-misfit', default='gaussian', choices=['gaussian', 'log10', 'gaussian+log10', 'pdf'],
                     help="the MFD bins' misfit: gaussian (default), the inputs' Gaussian in rate; log10, each bin's total "
                          "scored by ((log10(total) - log10(R_j)) / s_j)^2, s_j = log10(1 + sigma_j / R_j) (the soft top's "
@@ -6232,7 +6382,7 @@ def main():
     ap.add_argument('--all-positive', action='store_true',
                     help='every slip-rate, paleo and MFD prediction kept above zero (the notebook always), through the '
                          'per-group limits')
-    ap.add_argument('--group-weights', default=None, choices=['equal', 'learned'],
+    ap.add_argument('--group-weights', default=None, choices=['equal', 'learned', 'learned-equal', 'even'],
                     help='DATATYPES_EQUAL: weight each data group\'s log likelihood. equal (DATATYPES_EQUAL \'fixed\'): so '
                          'that the slip rates (with the summed slip rates), the MFD bins and the paleo rates count equally, '
                          'each as a third of their effective measurements in all (the fit check\'s counts). learned '
@@ -6396,6 +6546,8 @@ def main():
         ok &= selftest_sum_pdf()
         ok &= selftest_groupweights()
         ok &= selftest_learned()
+        ok &= selftest_learned(threads=(2,), mode='learned-equal', Es=2.0, Ep=1.0)
+        ok &= selftest_even()
         ok &= selftest_crossswap()
         ok &= selftest_crossswap(collapse=True, swap_frac=0.5)
         ok &= selftest_collapse()
@@ -6421,7 +6573,7 @@ def main():
     P = load_problem(a.problem)
     n = P['G'].shape[1]
     GW = group_weights(P, a.group_weights, a.slip_block, a.bins_block) if a.group_weights == 'equal' else None   # DATATYPES_EQUAL
-    GL = group_weights(P, 'equal', a.slip_block, a.bins_block) if a.group_weights == 'learned' else None   # 'learned': the
+    GL = group_weights(P, 'equal', a.slip_block, a.bins_block) if a.group_weights in LEARNED_MODES else None   # 'learned': the
     gw = (lambda g_: 1.0) if GW is None else (lambda g_: GW['w'].get(g_, 1.0))                              # groups alone
     if GL is not None:
         if a.backend != 'c':
@@ -6432,11 +6584,23 @@ def main():
                            (a.mfd_misfit not in ('pdf', 'gaussian'), f'--mfd-misfit {a.mfd_misfit} (its log part)'),
                            (a.slip_sum and a.slip_misfit != 'exact', '--slip-sum without --slip-misfit exact (folded rows)')):
             if bad_:
-                raise SystemExit(f'--group-weights learned is not implemented with {why_}')
-        print('group weights (--group-weights learned): each chain draws each data group\'s weight on its log likelihood '
-              '(' + ', '.join(f'{g_} {GL["n"][g_]:.1f} measurements' for g_ in GL['w'])
-              + ('; the summed slip rates with the slip rates' if a.slip_sum else '') + ') at every recorded draw, given the group\'s misfit: Jeffreys\' prior, w ~ Gamma(E / 2, rate '
-              'chi2 / 2); every weight starts at 1; chi2 as fitted and each group\'s misfit recorded unweighted')
+                raise SystemExit(f'--group-weights {a.group_weights} is not implemented with {why_}')
+        if a.group_weights == 'even':
+            print('group weights (--group-weights even, REWEIGHT \'even\'): OpenSHA\'s even-fit reweighting, every data group\'s '
+                  f'weight on its log likelihood adjusted over the first {EVEN_ADAPT_SHARE:.0%} of burn-in ({EVEN_ROUNDS} rounds) so '
+                  'that each group\'s RMS misfit, sqrt(misfit / expected), is the same, then frozen, one set for every chain; '
+                  f'each round\'s factor at most x{EVEN_MAX_STEP:g}, each weight within x{EVEN_MAX_TOTAL:g} of 1, the total '
+                  'weight (sum of E_g w_g) conserved')
+        elif a.group_weights == 'learned-equal':
+            print('group weights (--group-weights learned-equal, REWEIGHT \'learned-equal\'): each chain draws each data '
+                  'group\'s weight at every recorded draw, w ~ Gamma(K / 2, rate chi2 / 2), K the same for every group (the '
+                  'groups\' mean expected misfit), so that each group pulls on the rates by K / 2 ln of its misfit, whatever '
+                  'its number of measurements; every weight starts at 1')
+        else:
+            print('group weights (--group-weights learned): each chain draws each data group\'s weight on its log likelihood '
+                '(' + ', '.join(f'{g_} {GL["n"][g_]:.1f} measurements' for g_ in GL['w'])
+                + ('; the summed slip rates with the slip rates' if a.slip_sum else '') + ') at every recorded draw, given the group\'s misfit: Jeffreys\' prior, w ~ Gamma(E / 2, rate '
+                'chi2 / 2); every weight starts at 1; chi2 as fitted and each group\'s misfit recorded unweighted')
     if GW is not None:
         print('group weights (--group-weights equal): each data group\'s log likelihood weighted so that the groups count '
               'equally, ' + ', '.join(f'{g_} {GW["n"][g_]:.1f} measurements x {GW["w"][g_]:.3f}' for g_ in GW['w'])
@@ -6453,6 +6617,28 @@ def main():
               + '; '.join(f'{t["name"]} ({t["n"]}): ' + (f'A = {t["A"]:.4g}, ' if a.down_the_middle != 'equal' else '')
                           + f'{100 * t["A"] / t["zero_misfit"]:.0f}% of their zero-model misfit '
                           f'({t["zero_misfit"]:.0f}), {t["weight"] * t["n"]:.2f} of a measurement' for t in info_bal))
+    msum = None                                    # --mfd-summary: two Gaussian rows in the balance term's place
+    if a.mfd_summary:
+        for bad_, why_ in ((a.down_the_middle, '--down-the-middle'), (a.mfd_gr_tau is not None, '--mfd-gr-tau'),
+                           (a.mfd_step_sd is not None, '--mfd-step-sd'), (a.mfd_misfit != 'pdf', f'--mfd-misfit {a.mfd_misfit}')):
+            if bad_:
+                raise SystemExit(f'--mfd-summary does not go with {why_} (it needs --mfd-misfit pdf, MFD_GR\'s problem)')
+        from cru_common import mfd_summary
+        msum = mfd_summary(P, a.bins_block, a.lowest_bin, a.bin_width)
+        bins_s = rupture_bins(P, msum['rows'], a.bins_block)
+        B_bal = sp.csr_matrix(msum['B'][:, bins_s])
+        G_fit, d_fit = sp_csc(sp.vstack([sp.csr_matrix(P['G']), B_bal])), np.r_[P['d'], msum['d']]
+        from cru_common import mfd_summary_bn
+        b_c, n_c = mfd_summary_bn(msum, msum['C'] @ msum['R'])
+        sd_ = np.sqrt(np.diag(msum['cov']))
+        print(f'MFD summary (--mfd-summary, MFD_GR {P.get("mfd_gr")}): the {len(msum["rows"])} bins\' rates summed to T0 (the rate '
+              f'of M >= {msum["M"][0] - a.bin_width / 2:.2f}) and T1 (each bin\'s rate x its centre less {msum["Mbar"]:.3f}, the '
+              f'targets\' mean magnitude), Aki\'s sufficient statistics for b and the level, scored by their Gaussian under the '
+              f'catalogue\'s b, N5 and N scaling through NZSHM22\'s partitioning: T0 {msum["mu"][0]:.4g} +- {sd_[0]:.3g} per year '
+              f'({100 * sd_[0] / msum["mu"][0]:.0f}%), T1 {msum["mu"][1]:.3g} +- {sd_[1]:.3g}, correlation '
+              f'{msum["cov"][0, 1] / sd_[0] / sd_[1]:.2f}; the bins\' targets give b {b_c:.3f} and N5 {n_c:.3f}; two rows after the '
+              'data\'s (misfit 2 on average if the model\'s MFD were a catalogue draw), the bins\' own PDFs out of the likelihood, '
+              'their shape otherwise free')
     A_ss, n_bal, ss_info = None, None, None        # --slip-sum: the summed slip rates' rows, after the balance term's
     cs = None                                      # --slip-sum's and --plate-rate's strips
     if a.slip_sum or a.plate_rate is not None:
@@ -6783,8 +6969,9 @@ def main():
         ipq = np.asarray(Gc[:, T.pairs[0][q]].multiply(Gc[:, T.pairs[1][q]]).sum(0)).ravel()
         if not np.allclose(ipq, T.pairs[2][q], rtol=1e-8, atol=1e-12 * float(np.abs(ipq).max())):
             raise SystemExit('swap moves: the pairs\' inner products do not match the columns (a bookkeeping error)')
-    if B_bal is not None:
+    if B_bal is not None and msum is None:
         T.balance = dict(A=A_bal, names=[t['name'] for t in info_bal])
+    T.msum = None if msum is None else dict(msum, frows=np.arange(T.n_data, T.n_data + 2))
     if P.get('split_lo2') is not None or GW is not None:   # --cfm-sliprates (and DATATYPES_EQUAL): each row's Gaussian weights
         if not spike_mode or a.transfers:
             raise SystemExit('the problem\'s slip rates are split normals (preliminaries.py --cfm-sliprates): the sampler '
@@ -7151,6 +7338,11 @@ def main():
               f'own PDF (the MFD misfit, in chi2 as fitted; near {len(rows_ms)} if the bins scatter so); the start\'s '
               f'{np.median(s0):.1f} (median over the chains), b {np.median(ms_["theta"][:, 0]):.3f}, s m '
               f'{ms_["m_c"] * np.exp(np.median(ms_["theta"][:, 1])):.3f}')
+    if msum is not None:                           # --mfd-summary: the bins' own PDFs out of the likelihood
+        T.lw['PM']['I'][mf_rows] = -1
+        MF_ = T.lw['MF']
+        MF_['summary'] = True                      # the misfit's mean 2 and variance 4 over the bins' entries (fit check,
+        MF_['E'], MF_['V'] = np.full(len(mf_rows), 2.0 / len(mf_rows)), np.full(len(mf_rows), 4.0 / len(mf_rows))   # vc_spec)
     if a.mfd_step_sd is not None:                  # the MFD's steps held to the target's: a soft term, recorded apart
         if dirs is not None or lognormal is not None:
             raise SystemExit('--mfd-step-sd is not implemented for transfer moves or the hierarchical prior')
@@ -7254,7 +7446,10 @@ def main():
                   + f'; cleaning\'s, for the Gaussians: {float(fe_[0]):.0f} +- {float(fe_[1]):.0f})')
     if GL is not None:                             # DATATYPES_EQUAL 'learned': each group's rows and expected misfit
         T.vc_spec = vc_spec(T, P, GL, pm_rows, mf_rows, a)
-        print('learned group weights: each group\'s expected misfit E (its Gamma\'s shape is E / 2): '
+        T.vc_spec['mode'] = a.group_weights
+        print(('group weights (REWEIGHT even): each group\'s expected misfit E, the RMS misfit\'s scale: ' if a.group_weights == 'even'
+               else 'learned group weights: each group\'s expected misfit E (its Gamma\'s shape is the groups\' mean E / 2): '
+               if a.group_weights == 'learned-equal' else 'learned group weights: each group\'s expected misfit E (its Gamma\'s shape is E / 2): ')
               + ', '.join(f'{g_} {e_:.1f}' for g_, e_ in T.vc_spec['E'].items()))
     if a.sbc_prior or a.sbc_truth:                 # sbc.py's simulation-based calibration
         if a.sbc_prior and a.sbc_truth:
