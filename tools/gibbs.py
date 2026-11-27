@@ -144,6 +144,10 @@ static int SSC_ON = 0;
 static double SSC_A = 1.0, SSC_B = 1.0;
 static const double *SSC_NB = NULL;
 void ss_collapse(int64_t on, double a, double b, const double *nb) { SSC_ON = (int)on; SSC_A = a; SSC_B = b; SSC_NB = nb; }
+/* NEUTRAL_PRIOR (2026-11-27): each rupture's offset to the prior's log odds of on, logit pi_r = logit pi_b + o_r, and
+   exp(o_r) (neutral_prior.py's weights); NULL: every rupture its bin's odds. Set once per run (ss_offsets), read-only. */
+static const double *NP_OFF = NULL, *NP_EOFF = NULL;
+void ss_offsets(const double *off, const double *eoff) { NP_OFF = off; NP_EOFF = eoff; }
 static inline double ssc_odds(const int64_t *cn, int64_t b, int on_now) {   /* the prior odds of on, given the others */
     const double c = (double)(cn[b] - (on_now ? 1 : 0));
     return (SSC_A + c) / (SSC_B + SSC_NB[b] - 1.0 - c);
@@ -1240,8 +1244,9 @@ void gibbs_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int
                     }
                     /* on or off given m: log odds = log(pi/(1-pi)) + log L(m) - log L(0); with the rupture switched off
                        the residual is r0 = r - x_i G_i, so G_i.r0 = dot - x_i ||G_i||^2 */
-                    const double odd0 = COL ? ssc_odds(CNT + k * SB, SBIN[i], xi > 0.0) : (ODD ? ODD[k * SB + SBIN[i]] : 0.0);
-                    double lr = COL ? log(odd0) : LOD[k * SB + SBIN[i]];   /* the prior's log odds of on (--collapse:
+                    const double odd0 = COL ? ssc_odds(CNT + k * SB, SBIN[i], xi > 0.0)
+                                            : (ODD ? ODD[k * SB + SBIN[i]] * (NP_EOFF ? NP_EOFF[i] : 1.0) : 0.0);
+                    double lr = COL ? log(odd0) : LOD[k * SB + SBIN[i]] + (NP_OFF ? NP_OFF[i] : 0.0);   /* the prior's log odds of on (--collapse:
                                                                                      from the counts; else the fraction's) */
                     double xl = 0.0;          /* the likelihood's part of the log odds, lr - LOD */
                     const int bq = !empty && SL2 && DS && pre[q];   /* --off-bounds: xl only bounded so far */
@@ -1562,7 +1567,8 @@ static double ss_on_lp(int64_t i, double m, const double *LODk, const int64_t *S
     memset(&c, 0, sizeof c);
     c.pk = 3; c.zlo = ZLO ? ZLO[i] : zlo; c.zhi = zhi; c.k = 0.0; c.ku = KU ? KU[i] : 0.0; c.gam = gam;
     const double p = lb_prior(&c, z);
-    return p == -INFINITY ? -INFINITY : (LODk ? LODk[SBIN[i]] : 0.0) + p - log(SC[4 * i] + SC[4 * i + 1]);
+    return p == -INFINITY ? -INFINITY : (LODk ? LODk[SBIN[i]] : 0.0) + (NP_OFF ? NP_OFF[i] : 0.0) + p
+                                        - log(SC[4 * i] + SC[4 * i + 1]);   /* NP_OFF: NEUTRAL_PRIOR's offset */
 }
 
 void swap_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int32_t *indices, const double *data,
@@ -1615,6 +1621,8 @@ void swap_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int3
                     const int64_t ba = mi > 0.0 ? SBIN[i] : SBIN[j], bb = mi > 0.0 ? SBIN[j] : SBIN[i];
                     dlp += log(ssc_odds(cn, bb, 0)) - log(ssc_odds(cn, ba, 1));
                 }
+            } else if (NP_OFF && (mi > 0.0) != (mj > 0.0)) {   /* NEUTRAL_PRIOR, a pair in one bin, one on: the on moves */
+                dlp += mi > 0.0 ? NP_OFF[j] - NP_OFF[i] : NP_OFF[i] - NP_OFF[j];   /* from one rupture to the other */
             }
             const int64_t bi = ST ? ST->bx[i] : -1, bj = ST ? ST->bx[j] : -1;
             if (ST && (bi >= 0 || bj >= 0)) {     /* --mfd-step-sd: its change, the one or two bins moved */
@@ -2031,6 +2039,7 @@ def build_kernel():
     L.sp_tables.argtypes = [P] * 5
     L.sp_tables.restype = None
     L.ss_collapse.argtypes = [I, D, D, P]
+    L.ss_offsets.argtypes = [P, P]                     # NEUTRAL_PRIOR: the per-rupture offsets (NULLs: none)
     L.sp_bounds.argtypes = [P, P, P]
     L.sp_bounds.restype = None
     L.sp_weight.argtypes = [D]
@@ -3103,6 +3112,8 @@ def _sweep_spikeslab_numpy(T, X, R, g, i, SM, LOD):
         else:
             m = np.exp(_slab_draw_py(g, c))
         lr = _ss_collapsed_lod(T, X[k], i) if T.ss.get('collapse') else LOD[k, T.ss['bins'][i]]
+        if T.ss.get('off') is not None:                  # NEUTRAL_PRIOR: the rupture's own offset
+            lr += float(T.ss['off'][i])
         if sp_:
             lr -= -splik(m) + splik(0.0)
         elif not empty:
@@ -3153,7 +3164,8 @@ def _ss_on_lp_py(T, i, m, lod):
     else:
         p = gam * z
     wp, wt = _slab_masses_py(dict(zlo=zl, zhi=T.zhi, ku=ku, zmax=zmax), gam)[:2]
-    return lod[T.ss['bins'][i]] + p - np.log(wp + wt)
+    off_ = T.ss.get('off')                               # NEUTRAL_PRIOR: the rupture's own offset
+    return lod[T.ss['bins'][i]] + (0.0 if off_ is None else float(off_[i])) + p - np.log(wp + wt)
 
 
 def swaps_numpy(T, X, R, g, nacc, LOD=None):
@@ -3189,6 +3201,9 @@ def swaps_numpy(T, X, R, g, nacc, LOD=None):
                 if col and (mi > 0) != (mj > 0):            # one on moves bins: off in its own, on in the other's
                     a_, b_ = (i, j) if mi > 0 else (j, i)
                     dlp += _ss_collapsed_lod(T, X[k], b_) - _ss_collapsed_lod(T, X[k], a_)
+            elif T.ss is not None and T.ss.get('off') is not None and (mi > 0) != (mj > 0):   # NEUTRAL_PRIOR, one bin
+                o_ = T.ss['off']
+                dlp += (o_[j] - o_[i]) if mi > 0 else (o_[i] - o_[j])
             if T.lw is not None:                         # --log-band: the soft band's change
                 rows = np.union1d(ri, rj)
                 dv = np.zeros(len(rows))
@@ -3401,6 +3416,61 @@ def kept_csr(KD, n):
     return sp.csr_matrix((dat, ind, indptr), shape=(len(rows), n))
 
 
+
+def np_tables(SS):
+    """NEUTRAL_PRIOR: each bin's distinct offsets u and their counts c (padded to one width with counts 0), and the
+    Beta(a, b) prior on its fraction on, for np_theta_step."""
+    off, bins, B = np.asarray(SS['off'], float), np.asarray(SS['bins']), int(SS['B'])
+    uq = [np.unique(off[bins == b], return_counts=True) for b in range(B)]
+    H = max(1, max(len(u) for u, _ in uq))
+    U, C = np.zeros((B, H)), np.zeros((B, H))
+    for b, (u, c) in enumerate(uq):
+        U[b, :len(u)], C[b, :len(c)] = u, c
+    a = np.broadcast_to(np.asarray(SS['a'], float), (B,)).copy()
+    bb = np.broadcast_to(np.asarray(SS['b'], float), (B,)).copy()
+    return dict(U=U, C=C, a=a, b=bb)
+
+
+def np_theta_ell(th, on, Tt):
+    """NEUTRAL_PRIOR: ln of the conditional of each bin's theta = logit(pi_b) given its ruptures on: Beta(a, b) on pi_b
+    (with its Jacobian, a ln s(theta) + b ln s(-theta)), every rupture off at its odds, sum_h c_h ln s(-theta - u_h), and
+    each one on adding theta + o_r over off (ln s(x) - ln s(-x) = x), so the ruptures on enter by their number alone
+    (their own offsets are constants). th, on: (K, B). Returns (ln density, its first and second derivatives)."""
+    ls = lambda x: -np.logaddexp(0.0, -x)
+    x = th[..., None] + Tt['U'][None]
+    s0, s = 1.0 / (1.0 + np.exp(-th)), 1.0 / (1.0 + np.exp(-x))
+    f = Tt['a'] * ls(th) + Tt['b'] * ls(-th) + np.sum(Tt['C'][None] * ls(-x), -1) + on * th
+    d1 = Tt['a'] * (1.0 - s0) - Tt['b'] * s0 - np.sum(Tt['C'][None] * s, -1) + on
+    d2 = -(Tt['a'] + Tt['b']) * s0 * (1.0 - s0) - np.sum(Tt['C'][None] * s * (1.0 - s), -1)
+    return f, d1, d2
+
+
+NP_T_DF, NP_T_INFL = 4.0, 1.2                            # the fractions' proposal: Student t, 4 dof, its scale x 1.2
+
+
+def np_theta_step(g, th, on, Tt):
+    """NEUTRAL_PRIOR: one exact Metropolis step for every chain's and bin's theta = logit(pi_b), given the counts on:
+    the conditional is log-concave (np_theta_ell), so Newton's method finds its mode m and curvature h, and an
+    independence proposal, a Student t (NP_T_DF dof) centred on m with scale NP_T_INFL / sqrt(-h), depends on the counts
+    alone, not on theta, which keeps the step exact. Returns (the new thetas, the number accepted)."""
+    m = np.where(np.isfinite(th), th, 0.0)
+    for _ in range(30):                                  # Newton, each step at most 5 in theta
+        _, d1, d2 = np_theta_ell(m, on, Tt)
+        step = np.clip(-d1 / np.minimum(d2, -1e-12), -5.0, 5.0)
+        m = m + step
+        if np.max(np.abs(step)) < 1e-10:
+            break
+    _, _, d2 = np_theta_ell(m, on, Tt)
+    sc = NP_T_INFL / np.sqrt(np.maximum(-d2, 1e-12))
+    nu = NP_T_DF
+    prop = m + sc * g.standard_t(nu, size=m.shape)
+    lq = lambda x: -0.5 * (nu + 1.0) * np.log1p(((x - m) / sc) ** 2 / nu)   # the proposal's ln density, up to a constant
+    f1, _, _ = np_theta_ell(prop, on, Tt)
+    f0, _, _ = np_theta_ell(th, on, Tt)
+    la = (f1 - f0) + (lq(th) - lq(prop))
+    acc = np.log(g.random(m.shape)) < np.where(np.isfinite(th), la, np.inf)
+    return np.where(acc, prop, th), int(acc.sum())
+
 def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=(), out=None, keep_samples=True, verbose=True,
            swaps=False, transfers=False, hyper_every=None, stream=None, keep_draws=0, split_merge=False):
     """Run K = X0.shape[0] chains.  Records every `thin` sweeps; draws after `burn` sweeps are kept.
@@ -3463,7 +3533,17 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
 
         CNT = np.zeros((K, SS['B']), np.int64) if backend == 'c' else None   # the kernel's counts of ruptures on per bin
 
-        def update_pi(counted=False):
+        OFFt = None if SS.get('off') is None else np_tables(SS)   # NEUTRAL_PRIOR: each bin's distinct offsets
+        np_acc = np.zeros(2)                             # its fractions' Metropolis steps: accepted, proposed
+
+        def update_pi(counted=False, first=False):
+            if OFFt is not None and SS.get('pi') is None and not first:   # NEUTRAL_PRIOR: exact, not a Beta draw
+                on = (CNT if counted else np.array([np.bincount(SS['bins'][X[k] > 0], minlength=SS['B'])
+                                                    for k in range(K)])).astype(float)
+                LOD[:], acc_ = np_theta_step(g, LOD, on, OFFt)
+                np_acc[:] += (acc_, LOD.size)
+                pib[:] = 1.0 / (1.0 + np.exp(-LOD))
+                return
             for k in range(K):
                 if SS.get('pi') is not None:
                     pib[k] = SS['pi']
@@ -3472,16 +3552,24 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
                     pib[k] = g.beta(SS['a'] + on, SS['b'] + SS['nb'] - on)
             p = np.clip(pib, 1e-300, 1.0 - 1e-16)
             LOD[:] = np.log(p) - np.log1p(-p)
-        update_pi()
+        update_pi(first=True)                            # (with NEUTRAL_PRIOR: a Beta start, then exact steps)
     collapse = SS is not None and bool(SS.get('collapse')) and SS.get('pi') is None   # --collapse: the fractions on
     if collapse and np.ndim(SS['a']) + np.ndim(SS['b']) > 0:                         # integrated out; drawn only to record
         raise NotImplementedError('--collapse takes one Beta(a, b) for every bin')
     if collapse and split_merge:
         raise NotImplementedError('split/merge moves (--split-merge) need the fractions on drawn (--fractions-on drawn)')
+    if SS is not None and SS.get('off') is not None and collapse:
+        raise NotImplementedError('NEUTRAL_PRIOR (per-rupture offsets) needs the fractions on drawn, not --collapse')
     if backend == 'c':
         nbf = np.ascontiguousarray(SS['nb'], np.float64) if collapse else None
         lib.ss_collapse(int(collapse), float(SS['a']) if collapse else 1.0, float(SS['b']) if collapse else 1.0,
                         None if nbf is None else _ptr(nbf))
+        if SS is not None and SS.get('off') is not None:   # NEUTRAL_PRIOR: the offsets and their exponentials, kept alive
+            SS['_off_c'] = np.ascontiguousarray(SS['off'], np.float64)   # on SS for the run
+            SS['_eoff_c'] = np.ascontiguousarray(np.exp(SS['off']), np.float64)
+            lib.ss_offsets(_ptr(SS['_off_c']), _ptr(SS['_eoff_c']))
+        else:
+            lib.ss_offsets(None, None)                   # none (or a previous run's cleared)
     n_rec = sweeps // thin
     n_burn = burn // thin
     n_keep = n_rec - n_burn
