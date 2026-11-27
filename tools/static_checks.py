@@ -286,7 +286,8 @@ check(not re.findall(r'^SLIP_BAND_SOFT = ', cells[0][1], re.M) and 'slip_band_so
       and 'static inline void col_dots_lw(' in src['gibbs.py'],
       'notebook: no SLIP_BAND_SOFT since 2026-11-10; the soft band\'s options removed from gibbs.py on 2026-11-23 (the user: the '
       'log and years misfits make it needless); its kernel machinery stays, the log misfits\' (lw_change, col_dots_lw)')
-check([re.findall(rf'^MISFIT_{g_} = (\S+)', cells[0][1], re.M) for g_ in ('SLIP', 'MFD', 'PALEO')] == [["'exact'"], ["'half'"], ["'years'"]]
+check([re.findall(rf'^MISFIT_{g_} = (\S+)', cells[0][1], re.M) for g_ in ('SLIP', 'PALEO')] == [["'exact'"], ["'years'"]]
+      and retired('MISFIT_MFD', "'linear'")
       and not re.findall(r"^MISFIT = '", cells[0][1], re.M)
       and {'misfit', 'misfit_slip', 'misfit_mfd', 'misfit_paleo', 'paleo_misfit', 'mfd_misfit', 'slip_misfit'} <= set(_cfg_keys)
       and "'paleo': {'rate': 'gaussian', 'years': 'years', 'half': 'gaussian+years'}}" in src['run_config.py']
@@ -303,7 +304,7 @@ check([re.findall(rf'^MISFIT_{g_} = (\S+)', cells[0][1], re.M) for g_ in ('SLIP'
                                                          'ok &= selftest_mfdlog(b=0.5)', 'ok &= selftest_slipgeo()', 'ok &= selftest_slipgeo(b=1.0)'))
       and 'static double pm_f(' in src['gibbs.py'] and '\ndef fit_site(' in src['paleo_misfit.py'] and '\ndef tables(' in src['paleo_misfit.py']
       and '\ndef site_moments_mixed(' in src['paleo_misfit.py'] and "'mfd_log_s' in z.files" in src['block_fit.py'],
-      "notebook MISFIT_SLIP = 'exact' (since the user's commit 90b520a, 2026-11-24; 'linear' before), MISFIT_MFD = 'half', "
+      "notebook MISFIT_SLIP = 'exact' (since the user's commit 90b520a, 2026-11-24; 'linear' before), MISFIT_MFD 'linear' and out of the notebook (since 2026-11-27, the user's choice: NZSHM22's own scoring, a Gaussian in rate; 'half' before; run_config.RETIRED; used only with MFD_GR False), "
       "MISFIT_PALEO = 'years' (one per group since 2026-11-09, one MISFIT "
       "before, 'half' by default from 2026-11-10; the defaults the user's choice, the space each group's uncertainties are worked "
       "out in; slip and MFD 'linear', 'log10', 'half', paleo 'rate', 'years', 'half'), recorded with their common setting or 'mixed' and each group's mode (cru_common.MISFIT_MODES, misfit_settings) and passed to gibbs.py --slip-misfit, "
@@ -591,6 +592,7 @@ check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not 
       and '\ndef even_update(' in src['gibbs.py'] and "choices=['equal', 'learned', 'learned-equal', 'even']" in src['gibbs.py']
       and src['gibbs.py'].count('ok &= selftest_learned()') == 1 and src['gibbs.py'].count('ok &= selftest_even()') == 1
       and "mode='learned-equal', Es=2.0, Ep=1.0)" in src['gibbs.py']
+      and src['gibbs.py'].count('ok &= selftest_learned_log()') == 1 and "vc['LWb'] = np.asarray(T.lw['W'], float).copy()" in src['gibbs.py']
       and "ap.add_argument('--mfd-summary', action='store_true'" in src['gibbs.py'] and '\ndef mfd_summary(' in src['cru_common.py']
       and '\ndef mfd_summary_bn(' in src['cru_common.py'] and "a += ['--mfd-summary']" in STEPS
       and "'--group-weights', 'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']" in STEPS
@@ -610,7 +612,7 @@ check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not 
 
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
 MODEL_SETTINGS = [
-                  'MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_GR', 'REWEIGHT', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
+                  'MISFIT_SLIP', 'MISFIT_PALEO', 'MFD_GR', 'REWEIGHT', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
                   'SLIP_RATE_FACTOR', 'RUN_MINUTES', 'FLOOR']
 _rc = src['run_config.py']
 check('setup(globals())' in cells[0][1] and 'g.update(derived_settings(g))' in STEPS

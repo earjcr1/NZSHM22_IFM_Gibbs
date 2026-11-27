@@ -62,7 +62,10 @@ FIXED = ('SLIP_SECTIONS', 'RUPTURE_SET', 'CFM_RATE_LINKS', 'DOWN_THE_MIDDLE',
 # and run_nb.py may set them for tests (e.g. run_nb.py ... PLATE_RATE=True).
 RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE=False, MFD_MONOTONIC=False,
                SLIP_ALONG_RUPTURE='uniform',
-               MFD_GR_TAU='summary')                   # how MFD_GR scores the MFD (the user, 2026-11-27: always 'summary', the
+               MFD_GR_TAU='summary',
+               MISFIT_MFD='linear')                    # with MFD_GR False, NZSHM22's bins scored as NZSHM22 does, a Gaussian in
+                                                       # rate (the user, 2026-11-27; 'half' in the notebook before; 'log10' or
+                                                       # 'half' for tests); ignored with MFD_GR                   # how MFD_GR scores the MFD (the user, 2026-11-27: always 'summary', the
                                                        # model's own b and N5, gibbs.py --mfd-summary; a number, the bins about a
                                                        # drawn G-R curve within that tolerance, for tests; out of the notebook)
 OVERRIDABLE = FIXED + tuple(RETIRED) + ('MMIN', 'RUN_DIR', 'RUN_PLAN', 'JUNCTION_CUTS')   # MMIN: out of the notebook since 2026-11-26   # JUNCTION_CUTS (set aside 2026-11-26): run_nb.py only    # what run_nb.py may set through _OVERRIDES (RUN_DIR: its own folder;
@@ -81,6 +84,7 @@ def derived_settings(g):
         raise ValueError(f'overrides of {sorted(unknown)}: only {OVERRIDABLE} are set here')
     out = {}
     groups = (('slip', 'MISFIT_SLIP'), ('mfd', 'MISFIT_MFD'), ('paleo', 'MISFIT_PALEO'))
+    g = dict(g, MISFIT_MFD=ov.get('MISFIT_MFD', g.get('MISFIT_MFD', RETIRED['MISFIT_MFD'])))   # out of the notebook (2026-11-27)
     for gr, nm in groups:
         if g[nm] not in MISFIT_CHOICES[gr]:
             raise ValueError(f'{nm} = {g[nm]!r}: use ' + ', '.join(repr(c_) for c_ in MISFIT_CHOICES[gr]))

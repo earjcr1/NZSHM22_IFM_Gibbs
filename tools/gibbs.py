@@ -2303,6 +2303,10 @@ def _vc_shared(T, k, shared):
         sh[4] = ctypes.addressof(vc['pm_c'][k])
     if vc.get('L2') is not None:
         sh[5], sh[6] = _ptr(vc['L2'][k]), _ptr(vc['H2'][k])
+    if vc.get('LW') is not None:                         # the log parts' row weights (W, and WL when sided)
+        sh[0] = _ptr(vc['LW'][k])
+        if vc.get('LWL') is not None:
+            sh[1] = _ptr(vc['LWL'][k])
     return tuple(sh)
 
 
@@ -2426,6 +2430,13 @@ def vc_build(T, K):
         vc['PMK'] = [np.ascontiguousarray(np.array(PM['K'], float)) for _ in range(K)]
         vc['pm_c'] = [_PMC(PM['I'].ctypes.data, PM['V0'].ctypes.data, vc['PMF'][k].ctypes.data, vc['PMD'][k].ctypes.data,
                            vc['PMK'][k].ctypes.data, float(PM['H']), int(PM['NG'])) for k in range(K)]
+    if T.lw is not None and np.any(np.asarray(T.lw['W']) > 0):   # the log parts' row weights (--mfd-misfit log10 or
+        vc['rg_lw'] = rg                                 # gaussian+log10, --slip-misfit log10 or split+log10; 2026-11-27):
+        vc['LWb'] = np.asarray(T.lw['W'], float).copy()  # each chain's copy, scaled by its group's weight (the kernel
+        vc['LW'] = [np.ascontiguousarray(vc['LWb'].copy()) for _ in range(K)]   # forms the bounds from them as it goes)
+        if T.lw.get('WL') is not None:
+            vc['LWLb'] = np.asarray(T.lw['WL'], float).copy()
+            vc['LWL'] = [np.ascontiguousarray(vc['LWLb'].copy()) for _ in range(K)]
     ms = getattr(T, 'mstep', None)
     if ms is not None:
         if not ms.get('joint'):
@@ -2456,6 +2467,11 @@ def vc_apply(T, k, w):
         vc['PMF'][k][:] = PM['F'] * ff
         vc['PMD'][k][:] = PM['D'] * ff
         vc['PMK'][k][:] = PM['K'] * fk
+    if 'LWb' in vc:                                      # the log parts' row weights
+        f = fac(vc['rg_lw'])
+        vc['LW'][k][:] = vc['LWb'] * f
+        if 'LWLb' in vc:
+            vc['LWL'][k][:] = vc['LWLb'] * f
     if 'A' in vc:
         ms = T.mstep
         wm = float(w[vc['gi']['mfd']])
@@ -3694,6 +3710,8 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
                 cw_[PMr['rows']] = 1.0 - b_p
             if MFr is not None:
                 cw_[MFr['rows']] = 1.0 - b_m
+            if SMr is not None:
+                cw_[SMr['rows']] = 1.0 - b_s
             for q_, rows_ in enumerate(vc_['rows']):
                 rd_ = rows_[rows_ < nd]
                 rd_ = rd_[cw_[rd_] > 0]                      # (a curve's row out of the Gaussian not added and taken away)
@@ -3702,6 +3720,8 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
                 gm_[:, vc_['gi']['paleo']] += b_p * tr['paleo_misfit'][:, rec]
             if MFr is not None and 'mfd' in vc_['gi'] and b_m > 0:
                 gm_[:, vc_['gi']['mfd']] += b_m * tr['mfd_misfit'][:, rec]
+            if SMr is not None and 'slip' in vc_['gi'] and b_s > 0:   # --slip-misfit log10, split+log10: the log part
+                gm_[:, vc_['gi']['slip']] += b_s * tr['slip_log'][:, rec]
             if T.slip_sum is not None and 'slip' in vc_['gi']:
                 gm_[:, vc_['gi']['slip']] += tr['slip_sum'][:, rec]
             if vc_['mode'] == 'even':                        # REWEIGHT 'even': OpenSHA's even-fit rule, one set for every chain
@@ -5531,6 +5551,101 @@ def selftest_even():
     return ok
 
 
+def selftest_learned_log(threads=(1, 2), b=0.5, mode='learned'):
+    """REWEIGHT's weights on a log-space misfit (2026-11-27): selftest_mfdlog's two spike-and-slab rates, a Gaussian
+    (slip) row and a bin row scored (1 - b) Gaussian + b log10 (--mfd-misfit gaussian+log10 with b = 1/2), each group's
+    weight drawn per chain (Gamma(1, 1) prior; 'learned' or 'learned-equal'), the bin's log part weighted through each
+    chain's copy of the soft band's row weights (vc 'LW'), against a grid integral: P(on), E[log10 m | on], E[w_g], and
+    the recorded misfits unweighted."""
+    from scipy.special import betaln
+    print(f'learned group weights on a log misfit (--group-weights {mode}, the bin {1 - b:g} Gaussian + {b:g} log10): '
+          'spike-and-slab with swaps vs a grid integral')
+    ok = True
+    a0, b0, Es, Em = 1.0, 1.0, 1.0, 1.0
+    ks, km = (Es, Em) if mode == 'learned' else ((Es + Em) / 2,) * 2
+    c0, d0, sig, Rb, sb = np.array([1.0, 0.4]), 0.03, 0.02, 0.05, np.log10(1.15)
+    lo10, su, a_, b_ = np.array([-4.0, -4.0]), np.array([0.1, 0.1]), 1.0, 1.0
+    u = [np.linspace(l, min(8 * sv, 1.0), 2001) for l, sv in zip(lo10, su)]
+    gw = []
+    for ui, sv in zip(u, su):
+        ww = np.full(len(ui), ui[1] - ui[0])
+        ww[[0, -1]] *= 0.5
+        f = np.where(ui > 0, np.exp(-ui ** 2 / (2 * sv ** 2)), 1.0) * ww
+        gw.append(f / f.sum())
+    pg = [np.exp(betaln(a_ + k, b_ + 2 - k) - betaln(a_, b_)) for k in range(3)]
+    M1, M2 = np.meshgrid(10 ** u[0], 10 ** u[1], indexing='ij')
+
+    def parts(m1, m2):
+        m1, m2 = np.broadcast_arrays(m1, m2)
+        with np.errstate(divide='ignore'):
+            lq = np.where(m1 + m2 > 0, np.log10(np.maximum(m1 + m2, 1e-300) / Rb) / sb, np.inf)
+        ms_ = (c0[0] * m1 + c0[1] * m2 - d0) ** 2 / sig ** 2
+        mm_ = (1.0 - b) * (m1 + m2 - Rb) ** 2 / sig ** 2 + b * lq ** 2
+        return ms_, mm_
+
+    def Lb(m1, m2):
+        ms_, mm_ = parts(m1, m2)
+        return (b0 + ms_ / 2) ** -(a0 + ks / 2) * (b0 + mm_ / 2) ** -(a0 + km / 2)
+
+    def Ew(m1, m2):
+        ms_, mm_ = parts(m1, m2)
+        return (a0 + ks / 2) / (b0 + ms_ / 2), (a0 + km / 2) / (b0 + mm_ / 2)
+    L1, L2_, L12 = Lb(10 ** u[0], 0.0), Lb(0.0, 10 ** u[1]), Lb(M1, M2) * gw[0][:, None] * gw[1][None, :]
+    w10, w01, w11 = pg[1] * (gw[0] @ L1), pg[1] * (gw[1] @ L2_), pg[2] * L12.sum()
+    W_ = w10 + w01 + w11
+    p_on = [(w10 + w11) / W_, (w01 + w11) / W_]
+    e_u = [(pg[1] * (gw[0] * u[0]) @ L1 + pg[2] * (L12.sum(1) @ u[0])) / (w10 + w11),
+           (pg[1] * (gw[1] * u[1]) @ L2_ + pg[2] * (L12.sum(0) @ u[1])) / (w01 + w11)]
+    E1, E2, E12 = Ew(10 ** u[0], 0.0), Ew(0.0, 10 ** u[1]), Ew(M1, M2)
+    e_w = [(pg[1] * (gw[0] * E1[q]) @ L1 + pg[1] * (gw[1] * E2[q]) @ L2_ + pg[2] * (L12 * E12[q]).sum()) / W_ for q in range(2)]
+    eps = 1.0 / np.sqrt(2.0) if b == 0.5 else np.sqrt(1.0 - b)
+    Gs = np.vstack([c0, np.array([1.0, 1.0]) * eps])
+    dv = np.array([d0, eps * Rb])
+    for th in threads:
+        T = Target(sp.csc_matrix(Gs), dv, sig, 0.0, 10.0, logbox=(-3.0, 0.0, 0.0),
+                   pairs=(np.array([0]), np.array([1]), np.array([Gs[:, 0] @ Gs[:, 1]])))
+        T.zlo_vec = np.ascontiguousarray(lo10 * LN10)
+        T.ku_vec = np.ascontiguousarray(1.0 / (2.0 * (su * LN10) ** 2))
+        T.pkind = 3
+        T.ss = dict(bins=np.zeros(2, np.int64), B=1, nb=np.array([2.0]), a=a_, b=b_)
+        T.set_groups(np.array([1]), np.zeros(0, np.int64), np.zeros(0))
+        T.split = dict(L2=np.ones(2), H2=np.ones(2))
+        T.lw = dict(W=np.array([0.0, b / (2.0 * (sb * LN10) ** 2)]), LD=np.log(dv), DY=np.ascontiguousarray(dv),
+                    rows=np.array([], np.int64), tau=None,
+                    MF=dict(rows=np.array([1]), s=np.array([sb]), eps=eps, d_data=np.array([d0, Rb]), b=b))
+        T.vc_spec = dict(rows={'slip': np.array([0]), 'mfd': np.array([1])}, E={'slip': Es, 'mfd': Em}, pm_tg=None,
+                         a0=a0, b0=b0, mode=mode, wlim=None if mode == 'learned' else (0.0, np.inf))
+        K, sw = 8, 40000
+        tr = sample(T, np.tile([0.03, 0.02], (K, 1)), sw, sw // 10, 1, 'c', th, 43, monitor=(0, 1), verbose=False,
+                    keep_samples=False, swaps=True)
+        Mo = tr['mon'][:, sw // 10:, :]
+        for i in range(2):
+            on = (Mo[:, :, i] > 0).astype(float)
+            pr = on.mean()
+            zp = 0.0 if on.std() == 0 else (pr - p_on[i]) / np.sqrt(max(p_on[i] * (1 - p_on[i]), 1e-12) / ess(on))
+            uu = np.log10(Mo[:, :, i][Mo[:, :, i] > 0])
+            zu = (uu.mean() - e_u[i]) / (uu.std() / np.sqrt(max(1.0, ess(on) * pr)))
+            ok &= abs(zp) < 4 and abs(zu) < 4
+            print(f'   threads {th}: rate {i}: P(on) {pr:.4f} (exact {p_on[i]:.4f}, z {zp:+.2f}); E[log10 m | on] '
+                  f'{uu.mean():.4f} (exact {e_u[i]:.4f}, z {zu:+.2f})')
+        for q, nm in enumerate(tr['group_names']):
+            wq = tr['group_w'][:, sw // 10:, q]
+            zw = (wq.mean() - e_w[q]) / (wq.std() / np.sqrt(max(1.0, ess(wq))))
+            ok &= abs(zw) < 4
+            print(f'   threads {th}: {nm} weight E[w] {wq.mean():.4f} (exact {e_w[q]:.4f}, z {zw:+.2f})')
+        mm_ = Mo.reshape(-1, 2)
+        mf_ = (np.log10(mm_.sum(1) / Rb) / sb) ** 2
+        fit_ = (mm_ @ c0 - d0) ** 2 / sig ** 2 + (1.0 - b) * (mm_.sum(1) - Rb) ** 2 / sig ** 2 + b * mf_
+        gmf_ = tr['group_misfit'][:, sw // 10:, list(tr['group_names']).index('mfd')].ravel()
+        ok_m = bool(np.allclose(mf_, tr['mfd_misfit'][:, sw // 10:].ravel(), rtol=1e-7, atol=1e-9)
+                    and np.allclose(fit_, tr['misfit'][:, sw // 10:].ravel(), rtol=1e-6, atol=1e-8)
+                    and np.allclose(gmf_, (1.0 - b) * (mm_.sum(1) - Rb) ** 2 / sig ** 2 + b * mf_, rtol=1e-6, atol=1e-8))
+        ok &= ok_m
+        print(f'   threads {th}: misfits recorded unweighted: ' + ('yes' if ok_m else 'NO'))
+    print(f'SELFTEST (learned group weights on a log misfit, {mode})', 'PASSED' if ok else 'FAILED')
+    return ok
+
+
 def selftest_learned(threads=(1, 2), mode='learned', Es=1.0, Ep=1.0):
     """--group-weights learned (DATATYPES_EQUAL 'learned'), as main() sets it up: selftest_groupweights' two spike-and-slab
     rates with swap moves, a Gaussian (slip) row and a paleo row's tabulated misfit, each group's weight w_g drawn per
@@ -6548,6 +6663,7 @@ def main():
         ok &= selftest_learned()
         ok &= selftest_learned(threads=(2,), mode='learned-equal', Es=2.0, Ep=1.0)
         ok &= selftest_even()
+        ok &= selftest_learned_log()
         ok &= selftest_crossswap()
         ok &= selftest_crossswap(collapse=True, swap_frac=0.5)
         ok &= selftest_collapse()
@@ -6580,8 +6696,6 @@ def main():
             raise SystemExit('--group-weights learned is implemented in the C kernel only (--backend c)')
         for bad_, why_ in ((a.down_the_middle, '--down-the-middle'), (a.transfers, '--transfers'),
                            (a.mfd_step_sd is not None, '--mfd-step-sd'),
-                           (a.slip_misfit not in ('exact', 'split'), f'--slip-misfit {a.slip_misfit} (its log part)'),
-                           (a.mfd_misfit not in ('pdf', 'gaussian'), f'--mfd-misfit {a.mfd_misfit} (its log part)'),
                            (a.slip_sum and a.slip_misfit != 'exact', '--slip-sum without --slip-misfit exact (folded rows)')):
             if bad_:
                 raise SystemExit(f'--group-weights {a.group_weights} is not implemented with {why_}')
