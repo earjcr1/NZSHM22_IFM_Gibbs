@@ -155,7 +155,7 @@ def main():
     mtau = cfg.get('mfd_gr_tau')                       # MFD_GR_TAU (2026-11-18): the bins scored jointly about each draw's G-R curve
     msum = mtau == 'summary'                           # since 2026-11-27: MFD_GR's MFD scored by the model's own b and N5
     mtau = None if msum else mtau
-    gwts = bool(cfg.get('datatypes_equal'))            # DATATYPES_EQUAL (2026-11-18): the data types weighted to count equally
+    gwts = cfg.get('datatypes_equal') in (True, 'fixed')   # DATATYPES_EQUAL (2026-11-18) / REWEIGHT 'fixed': equal counts
     gwl = cfg.get('datatypes_equal') in ('learned', 'learned-equal', 'even')   # REWEIGHT (2026-11-26/27): weights set in the run
     rwmode = cfg.get('datatypes_equal')                # REWEIGHT's mode (recorded under its old key)
     mtau_unit = cfg.get('mfd_gr_tau_per') == 'unit'    # MFD_GR_TAU per sqrt(unit M) (2026-11-26); per step before
@@ -870,8 +870,10 @@ def main():
             + ('every group with the same Gamma shape, so each pulls on the rates by the same share of the log of its misfit '
                'whatever its number of measurements (its prior Jeffreys\u2019 truncated to 1/100-100; gibbs.py --group-weights '
                'learned-equal)' if rwmode == 'learned-equal' else
-               'Jeffreys\u2019 prior, so each group settles where its misfit matches its uncertainties (variance components, '
-               'Fukuda & Johnson 2010; gibbs.py --group-weights learned)')
+               (f'each under a Gamma({cfg["reweight_nu"] / 2:g}, {cfg["reweight_nu"] / 2:g}) prior, mean 1 (\u03bd = '
+                f'{cfg["reweight_nu"]:g}), ' if cfg.get('reweight_nu') else 'Jeffreys\u2019 prior, ')
+               + 'so each group settles where its misfit matches its uncertainties (variance components, '
+               'Fukuda & Johnson 2010; gibbs.py --group-weights learned' + (' --group-weights-nu' if cfg.get('reweight_nu') else '') + ')')
             + '; \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if gwl else
           [['REWEIGHT', repr('fixed'), 'each data group\u2019s log likelihood weighted so that the slip rates (with the summed '
             'slip rates), the MFD bins and the paleo rates count equally, each a third of their effective measurements in all '

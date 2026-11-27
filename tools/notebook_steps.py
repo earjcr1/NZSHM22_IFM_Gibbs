@@ -84,11 +84,11 @@ def setup(g):
            'or False')
     _check(isinstance(g.get('CSEP_REGION', False), bool), 'CSEP_REGION', g.get('CSEP_REGION'),
            'use True (the subsections and ruptures entirely outside the CSEP region left out) or False')
-    _check(g['REWEIGHT'] in ('learned-equal', 'even', 'fixed', False), 'REWEIGHT', g['REWEIGHT'],
-           "use 'even' (OpenSHA's even-fit reweighting in burn-in, then frozen), 'learned-equal' (each data type's weight "
-           "drawn with the rates, per chain, every type the same pull), 'fixed' (the types counting equally, fixed) or "
-           "False ('learned', the pull set by each type's number of measurements, out of the notebook since 2026-11-27: "
-           "gibbs.py --group-weights learned)")
+    _check(g['REWEIGHT'] in ('even', 'fixed', False), 'REWEIGHT', g['REWEIGHT'],
+           "use 'even' (OpenSHA's even-fit reweighting in burn-in, then frozen), 'fixed' (each data type's uncertainties "
+           "scaled as if every type had the same number of effective measurements, a third of them each; True before "
+           "2026-11-27) or False (every type with its stated uncertainties); 'learned' and 'learned-equal' left the "
+           "notebook on 2026-11-27 (gibbs.py --group-weights learned, learned-equal)")
     tau = g['MFD_GR_TAU']                                 # out of the notebook since 2026-11-27: 'summary' (run_config)
     _check(tau is None or tau == 'summary' or (num(tau) and tau > 0), 'MFD_GR_TAU', tau,
            "'summary' (the model's own b and N5), a G-R tolerance above 0 in decades per sqrt(unit of magnitude), or None "
@@ -463,7 +463,7 @@ def _terms(gibbs=False):
     if g['MFD_MONOTONIC']:
         a += ['--mfd-monotonic']
     if gibbs and g['REWEIGHT']:                          # each data type's log likelihood weighted (the sampler only)
-        a += ['--group-weights', 'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']]
+        a += ['--group-weights', 'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']]   # 'fixed': equal counts
     if gibbs and g['MFD_GR'] and g['MFD_GR_TAU'] == 'summary':   # the model's own b and N5 (the sampler only: the starts'
         a += ['--mfd-summary']                                   # polish scores each bin by its own PDF)
     elif gibbs and g['MFD_GR'] and g['MFD_GR_TAU'] is not None:  # the bins jointly about each draw's G-R curve (tests)

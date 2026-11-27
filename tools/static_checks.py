@@ -585,7 +585,7 @@ check("sh('model_audit.py', '.')" in NBALL and all(f'def {m}(' in open(f'{ROOT}/
       "magnitudes, b-values, where the rate sits, partners), reported and flagged, changing nothing")
 
 check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not re.search(r'^(DATATYPES_EQUAL|MFD_GR_TAU) = ', cells[0][1], re.M)
-      and "MFD_GR_TAU='summary'" in src['run_config.py'] and "fixed['REWEIGHT'] = 'fixed' if rw_ is True else rw_" in src['run_config.py']
+      and "MFD_GR_TAU='summary'" in src['run_config.py'] and "fixed['REWEIGHT'] = 'fixed' if rw_ is True else False if rw_ is None else rw_" in src['run_config.py']
       and 'static __thread double SPT_W' in src['gibbs.py'] and 'void sp_weight(double w)' in src['gibbs.py']
       and '\ndef vc_build(' in src['gibbs.py'] and '\ndef vc_apply(' in src['gibbs.py'] and '\ndef vc_spec(' in src['gibbs.py']
       and '\ndef even_update(' in src['gibbs.py'] and "choices=['equal', 'learned', 'learned-equal', 'even']" in src['gibbs.py']
@@ -594,14 +594,15 @@ check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not 
       and src['gibbs.py'].count('ok &= selftest_learned_log()') == 1 and "vc['LWb'] = np.asarray(T.lw['W'], float).copy()" in src['gibbs.py']
       and "ap.add_argument('--mfd-summary', action='store_true'" in src['gibbs.py'] and '\ndef mfd_summary(' in src['cru_common.py']
       and '\ndef mfd_summary_bn(' in src['cru_common.py'] and "a += ['--mfd-summary']" in STEPS
-      and "'--group-weights', 'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']" in STEPS
-      and "_check(g['REWEIGHT'] in ('learned-equal', 'even', 'fixed', False)" in STEPS
+      and "_check(g['REWEIGHT'] in ('even', 'fixed', False)" in STEPS and "'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']" in STEPS
+      and "ap.add_argument('--group-weights-nu'" in src['gibbs.py'] and "ap.add_argument('--group-weights-fix'" in src['gibbs.py']
+      and "False if rw_ is None else rw_" in src['run_config.py']
       and "summ_ = 'mfd_sum_T' in z.files" in open(f'{ROOT}/tools/block_fit.py').read()
       and "str(z.get('group_mode', 'learned')) == 'even'" in src['check_convergence.py']
       and "'--mfd-gr-tau-per'" in src['gibbs.py'] and '\ndef gr_tau(' in src['cru_common.py']
       and "selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int64_t *SBST, const stctx *ST)' in src['gibbs.py'],
-      "notebook REWEIGHT = 'even' (2026-11-27, the user's names and choices; DATATYPES_EQUAL before, True read as 'fixed'): "
-      "'learned' out of the notebook since 2026-11-27 (gibbs.py --group-weights learned: per-chain variance components, w_g ~ Gamma(E_g/2, rate m_g/2), 2026-11-26), 'learned-equal' (one shape, the "
+      "notebook REWEIGHT = 'even' (2026-11-27, the user's names and choices; DATATYPES_EQUAL before, True read as 'fixed'; notebook values 'even', 'fixed', False; 'learned' (with --group-weights-nu, --group-weights-fix) and 'learned-equal' gibbs.py only): "
+      "'learned' (per-chain variance components, 2026-11-26; since 2026-11-27 each weight's prior Gamma(2, 2), nu = 4, the user's choice: gibbs.py --group-weights-nu 4, Jeffreys' (0) the command line's default; run name _rwlearnednu4), 'learned-equal' (out of the notebook since 2026-11-27, gibbs.py only) (one shape, the "
       "groups' mean E, for every group: each pulls by K/2 ln of its misfit, selftest_learned's variant), 'even' (OpenSHA's "
       "even-fit rule over 75% of burn-in, 40 rounds, then frozen for every chain; RMS misfits sqrt(m/E) equalized, x2 a round, "
       "x100 overall, the total sum E w conserved within the bounds; selftest_even), 'fixed', False; MFD_GR's MFD always scored "

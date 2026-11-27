@@ -5020,7 +5020,7 @@ def selftest_collapse(backends=('c', 'numpy')):
     return bool(ok)
 
 
-def _grid3_exact(loglik, lo10, sv, bins, nb, ng=301):
+def _grid3_exact(loglik, lo10, sv, bins, nb, ng=301, off=None):
     """Three spike-and-slab rates (Beta(1, 1) on each bin's fraction on, integrated out; each rate's slab log-uniform
     from 10^lo10 with a soft top at 1, sd sv decades) under the log likelihood loglik(u0, u1, u2) (arrays; 0 for off), by
     a grid in log10 u: each rate's P(on), E[log10 u | on], and each on/off pattern's probability."""
@@ -5035,7 +5035,19 @@ def _grid3_exact(loglik, lo10, sv, bins, nb, ng=301):
     pon, eu, pat = np.zeros(3), np.zeros(3), {}
     for on in [(a, b, c) for a in (0, 1) for b in (0, 1) for c in (0, 1)]:
         cnt = np.bincount(np.asarray(bins)[np.array(on, bool)], minlength=len(nb)).astype(float)
-        lp = sum(betaln(1 + cnt[j], 1 + nb[j] - cnt[j]) - betaln(1, 1) for j in range(len(nb)))
+        if off is None:
+            lp = sum(betaln(1 + cnt[j], 1 + nb[j] - cnt[j]) - betaln(1, 1) for j in range(len(nb)))
+        else:                                        # NEUTRAL_PRIOR: each rate's odds times e^o, the bin's fraction on
+            pq = np.linspace(0.0, 1.0, 200001)[1:-1]  # (Beta(1, 1)) integrated out numerically
+            thq = np.log(pq) - np.log1p(-pq)
+            lp = 0.0
+            for j in range(len(nb)):
+                fj = np.ones_like(pq)
+                for i_ in range(3):
+                    if bins[i_] == j:
+                        s_ = 1.0 / (1.0 + np.exp(-(thq + off[i_])))
+                        fj *= s_ if on[i_] else 1.0 - s_
+                lp += np.log(np.sum(fj) * (pq[1] - pq[0]))
         ax = [(g[i][0], g[i][1]) if on[i] else (np.array([-np.inf]), np.ones(1)) for i in range(3)]
         m, mu = 0.0, np.zeros(3)
         for a0 in range(len(ax[0][0])):          # in slices of the first rate's grid
@@ -5055,7 +5067,7 @@ def _grid3_exact(loglik, lo10, sv, bins, nb, ng=301):
     return pon / tot, eu / np.maximum(pon, 1e-300), {k: v / tot for k, v in pat.items()}
 
 
-def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=40000):
+def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=40000, off=None, swaps=None):
     """--split-merge: rupture A and the two ruptures B and C that together are A (B's subsection one of A's two, C's the
     other; average slips 2, 1.5 and 1.2), spike-and-slab (A alone in its bin, B and C in another; Beta(1, 1) on each bin's
     fraction on; slabs from 10^-2.5 to a soft top at 1), with the two slip-rate rows (unchanged when A's rate t goes to
@@ -5102,7 +5114,7 @@ def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=4000
     Am = np.array([[0.6, -0.4], [-0.4, 0.6]])              # (variant 'mfdterm': the term's A, its minimum at the targets)
     y_off = 2.0                                     # an offset in each bin's total, so that either arrangement is allowed
     cm = Am @ np.log(np.array([tA, tBC]) / sd_b + y_off)
-    p_on, e_u, pat = _grid3_exact(loglik, lo10, sv, [1, 0, 0], [2.0, 1.0])
+    p_on, e_u, pat = _grid3_exact(loglik, lo10, sv, [1, 0, 0], [2.0, 1.0], off=off)
     Gs, ds = G / sd[:, None], d / sd
     if variant == 'curve':
         eps = PALEO_EPS
@@ -5112,6 +5124,12 @@ def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=4000
     T.ku_vec = np.ascontiguousarray(1.0 / (2.0 * (sv * LN10) ** 2))
     T.pkind = 3
     T.ss = dict(bins=np.array([1, 0, 0], np.int64), B=2, nb=np.array([2.0, 1.0]), a=1.0, b=1.0)
+    swaps = off is not None if swaps is None else swaps
+    if off is not None:                              # NEUTRAL_PRIOR (2026-11-27): per-rupture offsets, with swaps within B
+        T.ss['off'] = np.asarray(off, float)          # and C's bin and across bins (A with B), the offsets in every path
+    if swaps:
+        pi_, pj_ = np.array([1, 0]), np.array([2, 1])
+        T.pairs = (pi_, pj_, np.array([Gs[:, a_] @ Gs[:, b_] for a_, b_ in zip(pi_, pj_)]))
     if variant == 'curve':
         T.split = dict(L2=np.ascontiguousarray([L2s, L2s, 1, 1, 1], float), H2=np.ascontiguousarray([H2s, H2s, 1, 1, 1], float))
         T.set_groups(np.array([2]), np.zeros(0, np.int64), np.zeros(0))
@@ -5129,7 +5147,7 @@ def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=4000
     X0 = np.tile([0.3, 0.0, 0.0], (K, 1))
     X0[K // 2:] = [0.0, al * t0, be * t0]             # half the chains from each arrangement
     tr = sample(T, X0, sw, sw // 10, 1, 'c', 1, seed, monitor=(0, 1, 2), verbose=False, keep_samples=False,
-                split_merge=True)
+                split_merge=True, swaps=swaps)
     Mo = tr['mon'][:, sw // 10:, :]
     ok = True
     for i, nm in enumerate('ABC'):
@@ -5154,7 +5172,8 @@ def selftest_splitmerge(variant='gauss', nprop=4, seed=61, verbose=True, sw=4000
         print(f'   splits: {st[0]:,} tried, {st[1]:,} accepted; merges: {st[2]:,} tried, {st[3]:,} accepted '
               f'(of {tries:,} proposals)')
     ok &= bool(st[1] > 0.01 * tries / 2 and st[3] > 0.01 * tries / 2)   # the moves must take part
-    print(f'SELFTEST (split/merge moves, {variant})', 'PASSED' if ok else 'FAILED')
+    print(f'SELFTEST (split/merge moves, {variant}' + ('' if off is None else ', neutral-prior offsets and swaps') + ')',
+          'PASSED' if ok else 'FAILED')
     return bool(ok)
 
 
@@ -6317,7 +6336,7 @@ def mstep_build(T, rows, orig, sigma_s, width):
                 width=float(width), pairs=np.array(pairs, np.int64), const=float(e @ Pc @ e / tau ** 2))
 
 
-def group_weights(P, mode, slip_block='S', bins_block='MFD'):
+def group_weights(P, mode, slip_block='S', bins_block='MFD', mfd_n=None):
     """--group-weights (DATATYPES_EQUAL): each data group's weight on its log likelihood, so that the slip rates, the MFD
     bins and the paleo rates (every other block holding data) count equally. mode 'equal': each group's effective
     measurements N_g (cru_common.block_measurements, as the fit check counts them: a slip-rate section once, a template
@@ -6336,6 +6355,8 @@ def group_weights(P, mode, slip_block='S', bins_block='MFD'):
             grp[g_] = ([b_['index']], float(b_['expect']))
     if len(grp) < 2:
         raise SystemExit('--group-weights: needs at least two data groups')
+    if mfd_n is not None and 'mfd' in grp:           # --mfd-summary: the MFD is its two sums, not its bins (2026-11-27)
+        grp['mfd'] = (grp['mfd'][0], float(mfd_n))
     tot = sum(n_ for _, n_ in grp.values())
     w = {g_: tot / (len(grp) * n_) for g_, (_, n_) in grp.items()}
     row = np.ones(P['G'].shape[0])
@@ -6670,6 +6691,15 @@ def main():
     ap.add_argument('--all-positive', action='store_true',
                     help='every slip-rate, paleo and MFD prediction kept above zero (the notebook always), through the '
                          'per-group limits')
+    ap.add_argument('--group-weights-fix', default='', metavar='GROUPS',
+                    help="with --group-weights learned: the data groups (comma-separated: slip, mfd, paleo) whose weight is "
+                         "held at 1, the others learned (2026-11-27: mfd, so that the group the rates can fit exactly is "
+                         "scored as its own uncertainties say)")
+    ap.add_argument('--group-weights-nu', type=float, default=0.0, metavar='NU',
+                    help="with --group-weights learned or learned-equal: each weight's prior Gamma(NU/2, rate NU/2), mean 1 "
+                         "(REWEIGHT 'learned' in the notebook: 4, since 2026-11-27, so that a group the rates can fit "
+                         "exactly, the MFD, can neither collapse nor run away; integrated out, each group's misfit a "
+                         "Student-t with NU degrees of freedom); 0 (default): Jeffreys' prior, as before")
     ap.add_argument('--group-weights', default=None, choices=['equal', 'learned', 'learned-equal', 'even'],
                     help='DATATYPES_EQUAL: weight each data group\'s log likelihood. equal (DATATYPES_EQUAL \'fixed\'): so '
                          'that the slip rates (with the summed slip rates), the MFD bins and the paleo rates count equally, '
@@ -6853,6 +6883,7 @@ def main():
         ok &= selftest_splitmerge('gauss')
         ok &= selftest_splitmerge('curve')
         ok &= selftest_splitmerge('mfdterm')
+        ok &= selftest_splitmerge('curve', off=(0.8, -0.6, 0.4))   # NEUTRAL_PRIOR's offsets: fast path, split/merge, swaps
         ok &= selftest_splitmerge_counts()
         sys.exit(0 if ok else 1)
     kept = (a.sweeps - a.burn) // a.thin
@@ -6862,7 +6893,8 @@ def main():
     report_to(a.out + '_log.txt')                        # everything printed below is also kept with the run
     P = load_problem(a.problem)
     n = P['G'].shape[1]
-    GW = group_weights(P, a.group_weights, a.slip_block, a.bins_block) if a.group_weights == 'equal' else None   # DATATYPES_EQUAL
+    GW = (group_weights(P, a.group_weights, a.slip_block, a.bins_block, mfd_n=2.0 if a.mfd_summary else None)
+          if a.group_weights == 'equal' else None)   # DATATYPES_EQUAL
     GL = group_weights(P, 'equal', a.slip_block, a.bins_block) if a.group_weights in LEARNED_MODES else None   # 'learned': the
     gw = (lambda g_: 1.0) if GW is None else (lambda g_: GW['w'].get(g_, 1.0))                              # groups alone
     if GL is not None:
@@ -7283,6 +7315,8 @@ def main():
         if GW is not None:                         # DATATYPES_EQUAL: each group's Gaussian x its weight (recorded chi2 without)
             T.temper = np.ones(T.N)
             T.temper[:nd_] = GW['row']
+            if getattr(T, 'msum', None) is not None:     # --mfd-summary: the MFD's weight on its two rows (the bins' own
+                T.temper[T.msum['frows']] = GW['w']['mfd']   # rows are out of the likelihood)
             L2_, H2_ = L2_ * T.temper, H2_ * T.temper
         T.split = dict(L2=np.ascontiguousarray(L2_), H2=np.ascontiguousarray(H2_))
         if a.slip_misfit == 'exact':               # each slip-rate row's exact density, tabulated in its residual
@@ -7746,6 +7780,25 @@ def main():
     if GL is not None:                             # DATATYPES_EQUAL 'learned': each group's rows and expected misfit
         T.vc_spec = vc_spec(T, P, GL, pm_rows, mf_rows, a)
         T.vc_spec['mode'] = a.group_weights
+        fix_ = [g_.strip() for g_ in a.group_weights_fix.split(',') if g_.strip()]
+        if fix_:                                     # --group-weights-fix: these groups' weights held at 1 (not learned)
+            bad_ = [g_ for g_ in fix_ if g_ not in VC_GROUPS]
+            if bad_ or a.group_weights not in ('learned', 'learned-equal'):
+                raise SystemExit(f'--group-weights-fix {a.group_weights_fix}: give groups of {VC_GROUPS}, with '
+                                 '--group-weights learned or learned-equal')
+            for g_ in fix_:
+                T.vc_spec['rows'].pop(g_, None)
+                T.vc_spec['E'].pop(g_, None)
+            if len(T.vc_spec['rows']) < 1:
+                raise SystemExit('--group-weights-fix: every group fixed; nothing left to learn')
+            print(f'   held at 1 (--group-weights-fix): {", ".join(fix_)}; learned: {", ".join(T.vc_spec["rows"])}')
+        if a.group_weights_nu < 0:
+            raise SystemExit(f'--group-weights-nu {a.group_weights_nu:g}: give 0 (Jeffreys\') or a positive number')
+        if a.group_weights_nu > 0 and a.group_weights in ('learned', 'learned-equal'):   # each weight Gamma(nu/2, nu/2)
+            T.vc_spec['a0'] = T.vc_spec['b0'] = a.group_weights_nu / 2.0
+            print(f'   each weight\'s prior Gamma({a.group_weights_nu / 2:g}, rate {a.group_weights_nu / 2:g}), mean 1 '
+                  f'(--group-weights-nu {a.group_weights_nu:g}): proper, so a group the rates can fit exactly neither '
+                  'collapses nor runs away; integrated out, a Student-t misfit')
         print(('group weights (REWEIGHT even): each group\'s expected misfit E, the RMS misfit\'s scale: ' if a.group_weights == 'even'
                else 'learned group weights: each group\'s expected misfit E (its Gamma\'s shape is the groups\' mean E / 2): '
                if a.group_weights == 'learned-equal' else 'learned group weights: each group\'s expected misfit E (its Gamma\'s shape is E / 2): ')

@@ -103,7 +103,8 @@ def derived_settings(g):
     fixed.update({k: ov.get(k, g.get(k, v)) for k, v in RETIRED.items()})   # retired from the notebook (2026-11-27)
     fixed['MMIN'] = ov.get('MMIN', g.get('MMIN', 6.8))
     rw_ = g.get('REWEIGHT', g.get('DATATYPES_EQUAL', False))   # REWEIGHT (2026-11-27; DATATYPES_EQUAL before, True its 'fixed')
-    fixed['REWEIGHT'] = 'fixed' if rw_ is True else rw_
+    fixed['REWEIGHT'] = 'fixed' if rw_ is True else False if rw_ is None else rw_   # 'fixed': equal counts (True before
+                                                       # 2026-11-27); None read as False, no reweighting
     fixed['NEUTRAL_PRIOR'] = g.get('NEUTRAL_PRIOR', False)   # NEUTRAL_PRIOR (2026-11-27): off for notebooks from before it   # out of the notebook since 2026-11-26; run_nb.py MMIN= for tests
     fixed.update({k: v for k, v in ov.items() if k in FIXED})
     fixed['SPLIT_MERGE'] = g.get('SPLIT_MERGE', 0)
