@@ -81,10 +81,11 @@ def setup(g):
            'give the smallest magnitude kept, 6.8 (the lowest bin) or above, on the bins\' 0.1 steps')
     _check(isinstance(g.get('CSEP_REGION', False), bool), 'CSEP_REGION', g.get('CSEP_REGION'),
            'use True (the subsections and ruptures entirely outside the CSEP region left out) or False')
-    _check(g['REWEIGHT'] in ('learned', 'learned-equal', 'even', 'fixed', False), 'REWEIGHT', g['REWEIGHT'],
-           "use 'learned' (each data type's weight drawn with the rates, per chain, its pull set by its number of "
-           "measurements), 'learned-equal' (drawn, every type the same pull), 'even' (OpenSHA's even-fit reweighting in "
-           "burn-in, then frozen), 'fixed' (the types counting equally, fixed) or False")
+    _check(g['REWEIGHT'] in ('learned-equal', 'even', 'fixed', False), 'REWEIGHT', g['REWEIGHT'],
+           "use 'even' (OpenSHA's even-fit reweighting in burn-in, then frozen), 'learned-equal' (each data type's weight "
+           "drawn with the rates, per chain, every type the same pull), 'fixed' (the types counting equally, fixed) or "
+           "False ('learned', the pull set by each type's number of measurements, out of the notebook since 2026-11-27: "
+           "gibbs.py --group-weights learned)")
     tau = g['MFD_GR_TAU']                                 # out of the notebook since 2026-11-27: 'summary' (run_config)
     _check(tau is None or tau == 'summary' or (num(tau) and tau > 0), 'MFD_GR_TAU', tau,
            "'summary' (the model's own b and N5), a G-R tolerance above 0 in decades per sqrt(unit of magnitude), or None "

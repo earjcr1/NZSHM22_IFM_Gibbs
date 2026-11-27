@@ -596,12 +596,13 @@ check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not 
       and "ap.add_argument('--mfd-summary', action='store_true'" in src['gibbs.py'] and '\ndef mfd_summary(' in src['cru_common.py']
       and '\ndef mfd_summary_bn(' in src['cru_common.py'] and "a += ['--mfd-summary']" in STEPS
       and "'--group-weights', 'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']" in STEPS
+      and "_check(g['REWEIGHT'] in ('learned-equal', 'even', 'fixed', False)" in STEPS
       and "summ_ = 'mfd_sum_T' in z.files" in open(f'{ROOT}/tools/block_fit.py').read()
       and "str(z.get('group_mode', 'learned')) == 'even'" in src['check_convergence.py']
       and "'--mfd-gr-tau-per'" in src['gibbs.py'] and '\ndef gr_tau(' in src['cru_common.py']
       and "selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int64_t *SBST, const stctx *ST)' in src['gibbs.py'],
       "notebook REWEIGHT = 'even' (2026-11-27, the user's names and choices; DATATYPES_EQUAL before, True read as 'fixed'): "
-      "'learned' (per-chain variance components, w_g ~ Gamma(E_g/2, rate m_g/2), 2026-11-26), 'learned-equal' (one shape, the "
+      "'learned' out of the notebook since 2026-11-27 (gibbs.py --group-weights learned: per-chain variance components, w_g ~ Gamma(E_g/2, rate m_g/2), 2026-11-26), 'learned-equal' (one shape, the "
       "groups' mean E, for every group: each pulls by K/2 ln of its misfit, selftest_learned's variant), 'even' (OpenSHA's "
       "even-fit rule over 75% of burn-in, 40 rounds, then frozen for every chain; RMS misfits sqrt(m/E) equalized, x2 a round, "
       "x100 overall, the total sum E w conserved within the bounds; selftest_even), 'fixed', False; MFD_GR's MFD always scored "
