@@ -4792,7 +4792,7 @@ def selftest_split(backends=('c', 'numpy')):
     return ok
 
 
-def selftest_exact(backends=('c', 'numpy'), collapse=False, off_bounds=True):
+def selftest_exact(backends=('c', 'numpy'), collapse=False, off_bounds=True, off=None):
     """--slip-misfit exact: two spike-and-slab rates and two rows scored by tabulated misfits (each row's likelihood a
     lognormal density in its prediction, sd 0.7 and 0.3 in ln: quasiconvex, not log-concave; the cubic Hermite tables the
     kernel reads, continued linearly), with swap moves, against a grid integral of the same interpolant: P(on) and
@@ -4800,7 +4800,8 @@ def selftest_exact(backends=('c', 'numpy'), collapse=False, off_bounds=True):
     from scipy.special import betaln
     from cru_common import hermite_eval, quasiconvex_table
     print('exact slip misfit (--slip-misfit exact): tabulated lognormal densities, spike-and-slab with swaps vs a grid integral'
-          + (' (--collapse)' if collapse else '') + ('' if off_bounds else ' (--no-off-bounds)'))
+          + (' (--collapse)' if collapse else '') + ('' if off_bounds else ' (--no-off-bounds)')
+          + ('' if off is None else f' (neutral-prior offsets {off[0]:+g}, {off[1]:+g}: the off-bound fast path with them)'))
     ok = True
     G2 = np.array([[1.0, 0.6], [0.4, 1.0]])
     d2, sig = np.array([0.05, 0.04]), 0.02
@@ -4823,6 +4824,12 @@ def selftest_exact(backends=('c', 'numpy'), collapse=False, off_bounds=True):
         f = np.where(ui > 0, np.exp(-ui ** 2 / (2 * sv ** 2)), 1.0) * ww
         gw.append(f / f.sum())
     pg = [np.exp(betaln(a_ + k, b_ + 2 - k) - betaln(a_, b_)) for k in range(3)]
+    pz = {(0, 0): pg[0], (1, 0): pg[1], (0, 1): pg[1], (1, 1): pg[2]}
+    if off is not None:                                  # NEUTRAL_PRIOR: each rate's odds times e^o, the bin's fraction
+        pq = np.linspace(0.0, 1.0, 400001)[1:-1]         # on integrated out numerically (Beta(1, 1))
+        thq = np.log(pq) - np.log1p(-pq)
+        s1_, s2_ = 1.0 / (1.0 + np.exp(-(thq + off[0]))), 1.0 / (1.0 + np.exp(-(thq + off[1])))
+        pz = {z: np.sum((s1_ if z[0] else 1 - s1_) * (s2_ if z[1] else 1 - s2_)) * (pq[1] - pq[0]) for z in pz}
     M1, M2 = np.meshgrid(10 ** u[0], 10 ** u[1], indexing='ij')
 
     def mis(m1, m2):
@@ -4834,12 +4841,12 @@ def selftest_exact(backends=('c', 'numpy'), collapse=False, off_bounds=True):
         return out
     Lb = lambda m1, m2: np.exp(-mis(m1, m2) / (2 * sig ** 2))
     L1, L2_, L12 = Lb(10 ** u[0], 0.0), Lb(0.0, 10 ** u[1]), Lb(M1, M2) * gw[0][:, None] * gw[1][None, :]
-    w00 = pg[0] * Lb(0.0, 0.0)
-    w10, w01, w11 = pg[1] * (gw[0] @ L1), pg[1] * (gw[1] @ L2_), pg[2] * L12.sum()
+    w00 = pz[(0, 0)] * Lb(0.0, 0.0)
+    w10, w01, w11 = pz[(1, 0)] * (gw[0] @ L1), pz[(0, 1)] * (gw[1] @ L2_), pz[(1, 1)] * L12.sum()
     W_ = w00 + w10 + w01 + w11
     p_on = [(w10 + w11) / W_, (w01 + w11) / W_]
-    e_u = [(pg[1] * (gw[0] * u[0]) @ L1 + pg[2] * (L12.sum(1) @ u[0])) / (w10 + w11),
-           (pg[1] * (gw[1] * u[1]) @ L2_ + pg[2] * (L12.sum(0) @ u[1])) / (w01 + w11)]
+    e_u = [(pz[(1, 0)] * (gw[0] * u[0]) @ L1 + pz[(1, 1)] * (L12.sum(1) @ u[0])) / (w10 + w11),
+           (pz[(0, 1)] * (gw[1] * u[1]) @ L2_ + pz[(1, 1)] * (L12.sum(0) @ u[1])) / (w01 + w11)]
     for be in backends:
         T = Target(sp.csc_matrix(G2), d2, sig, 0.0, 10.0, logbox=(-3.0, 0.0, 0.0),
                    pairs=(np.array([0]), np.array([1]), np.array([G2[:, 0] @ G2[:, 1]])))
@@ -4847,6 +4854,8 @@ def selftest_exact(backends=('c', 'numpy'), collapse=False, off_bounds=True):
         T.ku_vec = np.ascontiguousarray(1.0 / (2.0 * (su * LN10) ** 2))
         T.pkind = 3
         T.ss = dict(bins=np.zeros(2, np.int64), B=1, nb=np.array([2.0]), a=a_, b=b_, collapse=collapse)
+        if off is not None:
+            T.ss['off'] = np.asarray(off, float)
         T.off_bounds = off_bounds
         T.split = dict(L2=np.ascontiguousarray([-1.0, -2.0]), H2=np.ascontiguousarray([-1.0, -2.0]),
                        tab={k_: np.ascontiguousarray(v_) for k_, v_ in tab.items()})
@@ -4870,8 +4879,8 @@ def selftest_exact(backends=('c', 'numpy'), collapse=False, off_bounds=True):
         chi_ = mis(m_[:, 0], m_[:, 1]) / sig ** 2
         ok &= bool(np.allclose(np.sort(chi_), np.sort(tr['chi2'][:, sw // 10:].ravel()), rtol=1e-6, atol=1e-9))
     _sp_ptrs(Target(sp.csc_matrix(G2), d2, sig, 0.0, 10.0))   # the kernel's tables cleared
-    print('SELFTEST (exact slip misfit' + (', --collapse' if collapse else '') + ('' if off_bounds else ', --no-off-bounds') + ')',
-          'PASSED' if ok else 'FAILED')
+    print('SELFTEST (exact slip misfit' + (', --collapse' if collapse else '') + ('' if off_bounds else ', --no-off-bounds')
+          + ('' if off is None else ', neutral-prior offsets') + ')', 'PASSED' if ok else 'FAILED')
     return ok
 
 
@@ -5734,6 +5743,16 @@ def selftest_neutral(backends=('c', 'numpy'), off=(1.0, -1.0), sweeps=40000, see
         zpi = (pi_.mean() - e_pi) / (pi_.std() / np.sqrt(max(1.0, ess(pi_))))
         ok &= abs(zpi) < 4
         print(f'   {be:5s} the bin\'s fraction on: E[pi_b] {pi_.mean():.4f} (exact {e_pi:.4f}, z {zpi:+.2f})')
+    from scipy import stats as st_                    # the fraction-on step alone, counts held fixed, against its exact
+    g_ = np.random.default_rng(seed + 1)               # conditional (a Beta with no offsets): a step whose proposal
+    for n_on in (0, 1, 2):                             # depended on theta would show here (2026-11-27)
+        Tt_ = np_tables(dict(off=np.zeros(2), bins=np.zeros(2, np.int64), B=1, a=1.0, b=1.0))
+        th_ = np.full((20000, 1), 3.0)
+        for _ in range(200):
+            th_, _ = np_theta_step(g_, th_, np.full((20000, 1), float(n_on)), Tt_)
+        pv_ = st_.kstest(1.0 / (1.0 + np.exp(-th_[:, 0])), st_.beta(1 + n_on, 3 - n_on).cdf).pvalue
+        ok &= pv_ > 1e-3
+        print(f'   the fraction-on step alone, {n_on} of 2 on, from theta 3: KS p {pv_:.3f} against Beta({1 + n_on}, {3 - n_on})')
     print('SELFTEST (neutral prior)', 'PASSED' if ok else 'FAILED')
     return ok
 
@@ -6868,6 +6887,7 @@ def main():
         ok &= selftest_even()
         ok &= selftest_learned_log()
         ok &= selftest_neutral()
+        ok &= selftest_exact(backends=('c',), off=(1.0, -1.0))   # NEUTRAL_PRIOR's offsets in the off-bound fast path
         ok &= selftest_crossswap()
         ok &= selftest_crossswap(collapse=True, swap_frac=0.5)
         ok &= selftest_collapse()

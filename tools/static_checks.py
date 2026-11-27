@@ -310,7 +310,7 @@ check(retired('MISFIT_SLIP', "'exact'") and retired('MISFIT_PALEO', "'years'") a
       '--mfd-misfit and --paleo-misfit, with exact tests of each group\'s log and half modes in the full self-test set and '
       'block_fit.py scoring each group as the run did')
 check('void sp_tables(' in src['gibbs.py'] and 'static inline double spt_f(' in src['gibbs.py'] and 'if (c->sp && SPT_FD)' in src['gibbs.py']
-      and src['gibbs.py'].count('ok &= selftest_exact(') == 4 and src['gibbs.py'].count('ok &= selftest_sum_pdf()') == 2
+      and src['gibbs.py'].count('ok &= selftest_exact(') == 5 and src['gibbs.py'].count('ok &= selftest_sum_pdf()') == 2
       and '\ndef slip_pdf_tables(' in src['cru_common.py'] and '\ndef slip_sum_pdf_tables(' in src['cru_common.py']
       and '\ndef quasiconvex_table(' in src['cru_common.py'] and '\ndef slip_pdfs(' in src['cfm_sliprates.py']
       and '\ndef pdf_table(' in src['timeframe_sliprates.py'] and "'exact': 'exact'" in src['run_config.py']

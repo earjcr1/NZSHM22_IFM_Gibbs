@@ -39,9 +39,83 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cru_common import bin_targets, load_problem   # noqa: E402
 
 TOL = 0.05             # the profile's relative tolerance against the targets' shape
+THREADS = 4            # threads for the sparse products (2026-11-27: 86% of the solve; bit-identical to scipy's)
+
+_MV_SRC = r"""
+#include <stdint.h>
+/* y[i] = sum_p data[p] x[indices[p]] over rows r0..r1-1 of a CSR matrix, each row summed in order from 0, as scipy's
+   csr_matvec does, so a product split over threads by rows equals scipy's bit for bit */
+void csr_matvec_rows(int64_t r0, int64_t r1, const int64_t *indptr, const int32_t *indices, const double *data,
+                     const double *x, double *y) {
+    for (int64_t i = r0; i < r1; i++) {
+        double s = 0.0;
+        for (int64_t p = indptr[i]; p < indptr[i + 1]; p++) s += data[p] * x[indices[p]];
+        y[i] = s;
+    }
+}
+"""
+_MV = {}
+
+
+def _mv_lib():
+    """The threaded product's C function, compiled once (cached by source hash, as gibbs.py's kernel), or None."""
+    if 'lib' in _MV:
+        return _MV['lib']
+    import ctypes, hashlib, subprocess
+    try:
+        h = hashlib.sha1(_MV_SRC.encode()).hexdigest()[:12]
+        cache = os.path.join(os.path.expanduser('~'), '.cache', 'cru_gibbs')
+        os.makedirs(cache, exist_ok=True)
+        lib = os.path.join(cache, f'csrmv_{h}' + ('.dylib' if sys.platform == 'darwin' else '.so'))
+        if not os.path.exists(lib):
+            src = os.path.join(cache, f'csrmv_{h}.c')
+            open(src, 'w').write(_MV_SRC)
+            subprocess.run([os.environ.get('CC', 'cc'), '-O3', '-shared', '-fPIC', '-o', lib, src], check=True,
+                           capture_output=True)
+        L = ctypes.CDLL(lib)
+        P, I = ctypes.c_void_p, ctypes.c_int64
+        L.csr_matvec_rows.argtypes = [I, I, P, P, P, P, P]
+        L.csr_matvec_rows.restype = None
+        _MV['lib'] = L
+    except Exception:                                   # no compiler: scipy's product, single-threaded
+        _MV['lib'] = None
+    return _MV['lib']
+
+
+class _ThreadedCSR:
+    """A CSR matrix's product with a vector, its rows split over THREADS threads (ctypes releases the GIL), each row
+    summed as scipy sums it; falls back to scipy's product without a compiler."""
+
+    def __init__(self, M, threads=THREADS):
+        M = sp.csr_matrix(M)
+        M.sort_indices()
+        self.M = M
+        self.indptr = np.ascontiguousarray(M.indptr, np.int64)
+        self.indices = np.ascontiguousarray(M.indices, np.int32)
+        self.data = np.ascontiguousarray(M.data, np.float64)
+        self.shape = M.shape
+        nnz_cum = self.indptr                            # the rows split so that each thread has about equal entries
+        cuts = np.searchsorted(nnz_cum, np.linspace(0, nnz_cum[-1], threads + 1)[1:-1])
+        self.bounds = np.r_[0, cuts, M.shape[0]].astype(np.int64)
+        self.lib = _mv_lib() if threads > 1 else None
+
+    def __matmul__(self, x):
+        if self.lib is None:
+            return self.M @ x
+        import threading
+        x = np.ascontiguousarray(x, np.float64)
+        y = np.empty(self.shape[0])
+        P_ = lambda a: a.ctypes.data
+        args = (P_(self.indptr), P_(self.indices), P_(self.data), P_(x), P_(y))
+        th = [threading.Thread(target=self.lib.csr_matvec_rows, args=(int(r0), int(r1), *args))
+              for r0, r1 in zip(self.bounds[:-1], self.bounds[1:]) if r1 > r0]
+        [t.start() for t in th]
+        [t.join() for t in th]
+        return y
 OFFSET_STEP = 0.01     # offsets rounded to this (natural log units)
 OFFSET_MAX = 7.0       # and clipped to +-this (a factor of about 1100 either way)
-IRLS_ROUNDS = 20       # the log penalty's reweighting rounds, at most
+IRLS_ROUNDS = 30       # the log penalty's reweighting rounds, at most (30 since 2026-11-27, the user's choice)
+OFFSET_SETTLE = 0.005  # the rounds stop once no offset moves by more than this (half OFFSET_STEP; the user, 2026-11-27)
 
 
 def _bins(P, rows):
@@ -77,8 +151,8 @@ def weights(P, tol=TOL, bins_block='MFD', maxiter=200, verbose=True):
     pred0 = Gs @ e                                           # the unweighted prior's profile
     ok = (d > 0) & (pred0 > 0)
     kappa = pred0[ok].sum() / d[ok].sum()
-    A = sp.csr_matrix(sp.diags(1.0 / (kappa * d[ok])) @ Gs[ok] @ sp.diags(e))
-    At = A.T.tocsr()
+    A0 = sp.csr_matrix(sp.diags(1.0 / (kappa * d[ok])) @ Gs[ok] @ sp.diags(e))
+    A, At = _ThreadedCSR(A0), _ThreadedCSR(A0.T.tocsr())   # the products threaded, bit-identical to scipy's
     order = np.argsort(bins, kind='stable')
     starts = np.searchsorted(bins[order], np.arange(B))
     cache = {}
@@ -111,20 +185,24 @@ def weights(P, tol=TOL, bins_block='MFD', maxiter=200, verbose=True):
         return t2 * v + A @ (wu - w * cb[bins])
 
     from scipy.optimize import minimize
-    lam, nit = np.zeros(A.shape[0]), 0
+    lam, nit, o_prev, rounds = np.zeros(A.shape[0]), 0, None, 0
     for it in range(IRLS_ROUNDS):                            # the log penalty, sum ln(pred / target)^2 / (2 tol^2), by
         res = minimize(f, lam, jac=jac, hessp=hessp, method='trust-ncg',   # iteratively reweighted linear ones: each
                        options=dict(maxiter=maxiter, gtol=1e-6))           # row's tolerance set so that its linear
         lam, nit = res.x, nit + int(res.nit)                               # penalty equals its log one where it stands
         w, _ = w_of(lam)
+        rounds = it + 1
+        o_now = np.clip(np.log(np.maximum(w, 1e-300)), -OFFSET_MAX, OFFSET_MAX)   # the offsets as the sampler would take
+        dmax = np.inf if o_prev is None else float(np.max(np.abs(o_now - o_prev)))   # them, before rounding
+        o_prev = o_now
         x = np.maximum(A @ w, 1e-12)                         # pred / target
         om = np.where(np.abs(x - 1) > 1e-6, (np.log(x) / np.where(np.abs(x - 1) > 1e-6, x - 1, 1.0)) ** 2, 1.0)
         t2_new = tol ** 2 / np.maximum(om, 1e-6)
         if verbose:
             print(f'  round {it + 1}: rms of ln(profile / targets) {np.sqrt(np.mean(np.log(x) ** 2)):.3f} ({res.nit} Newton '
-                  'iterations)')
-        if np.allclose(t2_new, t2, rtol=1e-3):
-            break
+                  f'iterations; offsets moved at most {dmax:.4f})', flush=True)
+        if np.allclose(t2_new, t2, rtol=1e-3) or dmax < OFFSET_SETTLE:   # settled: no offset moved by half the rounding
+            break                                                         # step, so the rounded offsets are those of more rounds
         t2 = np.sqrt(t2 * t2_new)                            # half a step, in log: undamped, the rounds oscillate
         cache.clear()
     res.nit = nit
