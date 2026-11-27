@@ -41,7 +41,7 @@ from cru_common import bin_targets, load_problem   # noqa: E402
 TOL = 0.05             # the profile's relative tolerance against the targets' shape
 OFFSET_STEP = 0.01     # offsets rounded to this (natural log units)
 OFFSET_MAX = 7.0       # and clipped to +-this (a factor of about 1100 either way)
-IRLS_ROUNDS = 12       # the log penalty's reweighting rounds, at most
+IRLS_ROUNDS = 20       # the log penalty's reweighting rounds, at most
 
 
 def _bins(P, rows):
@@ -125,7 +125,7 @@ def weights(P, tol=TOL, bins_block='MFD', maxiter=200, verbose=True):
                   'iterations)')
         if np.allclose(t2_new, t2, rtol=1e-3):
             break
-        t2 = t2_new
+        t2 = np.sqrt(t2 * t2_new)                            # half a step, in log: undamped, the rounds oscillate
         cache.clear()
     res.nit = nit
     w, _ = w_of(lam)

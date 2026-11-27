@@ -63,6 +63,9 @@ FIXED = ('SLIP_SECTIONS', 'RUPTURE_SET', 'CFM_RATE_LINKS', 'DOWN_THE_MIDDLE',
 RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE=False, MFD_MONOTONIC=False,
                SLIP_ALONG_RUPTURE='uniform',
                MFD_GR_TAU='summary',
+               MISFIT_SLIP='exact',                    # each slip-rate row by its fault's exact timeframe-corrected density
+               MISFIT_PALEO='years',                   # each paleo site by its recurrence-interval PDF, in years (both out of the
+                                                       # notebook since 2026-11-27, the user's choice; see REPORT, MISFIT settings
                MISFIT_MFD='linear')                    # with MFD_GR False, NZSHM22's bins scored as NZSHM22 does, a Gaussian in
                                                        # rate (the user, 2026-11-27; 'half' in the notebook before; 'log10' or
                                                        # 'half' for tests); ignored with MFD_GR                   # how MFD_GR scores the MFD (the user, 2026-11-27: always 'summary', the
@@ -84,7 +87,7 @@ def derived_settings(g):
         raise ValueError(f'overrides of {sorted(unknown)}: only {OVERRIDABLE} are set here')
     out = {}
     groups = (('slip', 'MISFIT_SLIP'), ('mfd', 'MISFIT_MFD'), ('paleo', 'MISFIT_PALEO'))
-    g = dict(g, MISFIT_MFD=ov.get('MISFIT_MFD', g.get('MISFIT_MFD', RETIRED['MISFIT_MFD'])))   # out of the notebook (2026-11-27)
+    g = dict(g, **{nm: ov.get(nm, g.get(nm, RETIRED[nm])) for _, nm in groups})   # out of the notebook (2026-11-27)
     for gr, nm in groups:
         if g[nm] not in MISFIT_CHOICES[gr]:
             raise ValueError(f'{nm} = {g[nm]!r}: use ' + ', '.join(repr(c_) for c_ in MISFIT_CHOICES[gr]))
@@ -100,7 +103,8 @@ def derived_settings(g):
     fixed.update({k: ov.get(k, g.get(k, v)) for k, v in RETIRED.items()})   # retired from the notebook (2026-11-27)
     fixed['MMIN'] = ov.get('MMIN', g.get('MMIN', 6.8))
     rw_ = g.get('REWEIGHT', g.get('DATATYPES_EQUAL', False))   # REWEIGHT (2026-11-27; DATATYPES_EQUAL before, True its 'fixed')
-    fixed['REWEIGHT'] = 'fixed' if rw_ is True else rw_   # out of the notebook since 2026-11-26; run_nb.py MMIN= for tests
+    fixed['REWEIGHT'] = 'fixed' if rw_ is True else rw_
+    fixed['NEUTRAL_PRIOR'] = g.get('NEUTRAL_PRIOR', False)   # NEUTRAL_PRIOR (2026-11-27): off for notebooks from before it   # out of the notebook since 2026-11-26; run_nb.py MMIN= for tests
     fixed.update({k: v for k, v in ov.items() if k in FIXED})
     fixed['SPLIT_MERGE'] = g.get('SPLIT_MERGE', 0)
     fixed['JUNCTION_CUTS'] = ov.get('JUNCTION_CUTS')   # junction_cuts.py's alpha, None (off) unless run_nb.py sets it: out of
@@ -150,6 +154,7 @@ def run_name(g, d):
             + (('_mfdsum' if S.get('MFD_GR_TAU') == 'summary' else f"_mfdtau{S['MFD_GR_TAU']:g}")
                if S['MFD_GR'] and S.get('MFD_GR_TAU') is not None else '')
             + (f"_rw{S['REWEIGHT']}" if S.get('REWEIGHT') else '')
+            + ('_neutral' if S.get('NEUTRAL_PRIOR') else '')   # NEUTRAL_PRIOR (2026-11-27)
             + (f"_platemax{S['SLIP_RATE_FACTOR']:g}all" if S['PLATE_RATE'] else '')   # every strip since 2026-11-24
             + ('_cfm' + ('tf' if S['CFM_TIMEFRAME'] else '')
                + (f"tmpl{S['CFM_TEMPLATE_RHO']:g}" + ('links' if S['CFM_RATE_LINKS'] else '')

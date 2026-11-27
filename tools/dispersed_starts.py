@@ -94,6 +94,9 @@ def main():
                     help='--mfd-gr-tau\'s units, as gibbs.py takes them: per sqrt(unit M) (default; each step TAU sqrt(bin '
                          'width)) or per step')
     ap.add_argument('--bin-width', type=float, default=0.1, help='the magnitude bins\' width (default 0.1)')
+    ap.add_argument('--neutral-prior', default=None, metavar='FILE',
+                    help='NEUTRAL_PRIOR: each rupture\'s offset to its prior log odds of on (neutral_prior.npz), so that '
+                         'the starts are drawn from the prior the run samples under')
     ap.add_argument('--out', default=None, help='the starts (default starts.npy next to --problem)')
     ap.add_argument('--fit-args', nargs='*', default=[], help='(last) best_fit_as_fitted.py\'s arguments for the polish')
     a = ap.parse_args(argv)
@@ -134,6 +137,12 @@ def main():
             vgr = np.linspace(v_lo, v_hi, 4001)
             pv = np.exp(lpv(vgr) - np.max(lpv(vgr)))
             tau_ln = a.mfd_gr_tau * np.log(10.0) * (np.sqrt(a.bin_width) if a.mfd_gr_tau_per == 'unit' else 1.0)   # a step's
+        OFF = None
+        if a.neutral_prior:                              # NEUTRAL_PRIOR: each rupture on with odds pi/(1-pi) x e^o
+            from neutral_prior import load_offsets
+            OFF = load_offsets(a.neutral_prior, n)
+            print(f'   the neutral prior\'s offsets from {a.neutral_prior}: each rupture on with its bin\'s draw\'s odds '
+                  'times e^o', flush=True)
         streams = np.random.SeedSequence([a.seed, 7]).spawn(n_prior)
 
         def prior_draw(q, attempt=0):              # attempt 0: the streams as before; a redraw: its own stream
@@ -149,7 +158,12 @@ def main():
                 if len(mem) == 0 or not R > 2 * a.floor:
                     continue
                 R = float(tgt[jb]) if joint else R * float(np.exp(2.0 * sg / R * g.standard_normal()))   # the bin's total
-                on = g.random(len(mem)) < g.random()
+                p_ = g.random()
+                if OFF is None:
+                    on = g.random(len(mem)) < p_
+                else:
+                    lo_ = np.log(p_) - np.log1p(-p_) + OFF[mem]
+                    on = g.random(len(mem)) < 1.0 / (1.0 + np.exp(-lo_))
                 if not on.any():
                     on[g.integers(len(mem))] = True
                 r = np.exp(g.uniform(lf, np.log(R), int(on.sum())))

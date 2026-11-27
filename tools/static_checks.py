@@ -286,8 +286,7 @@ check(not re.findall(r'^SLIP_BAND_SOFT = ', cells[0][1], re.M) and 'slip_band_so
       and 'static inline void col_dots_lw(' in src['gibbs.py'],
       'notebook: no SLIP_BAND_SOFT since 2026-11-10; the soft band\'s options removed from gibbs.py on 2026-11-23 (the user: the '
       'log and years misfits make it needless); its kernel machinery stays, the log misfits\' (lw_change, col_dots_lw)')
-check([re.findall(rf'^MISFIT_{g_} = (\S+)', cells[0][1], re.M) for g_ in ('SLIP', 'PALEO')] == [["'exact'"], ["'years'"]]
-      and retired('MISFIT_MFD', "'linear'")
+check(retired('MISFIT_SLIP', "'exact'") and retired('MISFIT_PALEO', "'years'") and retired('MISFIT_MFD', "'linear'")
       and not re.findall(r"^MISFIT = '", cells[0][1], re.M)
       and {'misfit', 'misfit_slip', 'misfit_mfd', 'misfit_paleo', 'paleo_misfit', 'mfd_misfit', 'slip_misfit'} <= set(_cfg_keys)
       and "'paleo': {'rate': 'gaussian', 'years': 'years', 'half': 'gaussian+years'}}" in src['run_config.py']
@@ -304,7 +303,7 @@ check([re.findall(rf'^MISFIT_{g_} = (\S+)', cells[0][1], re.M) for g_ in ('SLIP'
                                                          'ok &= selftest_mfdlog(b=0.5)', 'ok &= selftest_slipgeo()', 'ok &= selftest_slipgeo(b=1.0)'))
       and 'static double pm_f(' in src['gibbs.py'] and '\ndef fit_site(' in src['paleo_misfit.py'] and '\ndef tables(' in src['paleo_misfit.py']
       and '\ndef site_moments_mixed(' in src['paleo_misfit.py'] and "'mfd_log_s' in z.files" in src['block_fit.py'],
-      "notebook MISFIT_SLIP = 'exact' (since the user's commit 90b520a, 2026-11-24; 'linear' before), MISFIT_MFD 'linear' and out of the notebook (since 2026-11-27, the user's choice: NZSHM22's own scoring, a Gaussian in rate; 'half' before; run_config.RETIRED; used only with MFD_GR False), "
+      "MISFIT_SLIP 'exact' and MISFIT_PALEO 'years', out of the notebook since 2026-11-27 (run_config.RETIRED, the user's choice; notebook MISFIT_SLIP = 'exact' since the user's commit 90b520a, 2026-11-24, 'linear' before), MISFIT_MFD 'linear' and out of the notebook (since 2026-11-27, the user's choice: NZSHM22's own scoring, a Gaussian in rate; 'half' before; run_config.RETIRED; used only with MFD_GR False), "
       "MISFIT_PALEO = 'years' (one per group since 2026-11-09, one MISFIT "
       "before, 'half' by default from 2026-11-10; the defaults the user's choice, the space each group's uncertainties are worked "
       "out in; slip and MFD 'linear', 'log10', 'half', paleo 'rate', 'years', 'half'), recorded with their common setting or 'mixed' and each group's mode (cru_common.MISFIT_MODES, misfit_settings) and passed to gibbs.py --slip-misfit, "
@@ -611,9 +610,22 @@ check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not 
       "cru_common.mfd_summary; two rows in the balance term's place; block_fit scores it; a number keeps the joint G-R term "
       "for tests); run name _mfdsum, _rw<REWEIGHT>")
 
+check(re.findall(r'^NEUTRAL_PRIOR = (\S+)', cells[0][1], re.M) == ['False']
+      and "sh('neutral_prior.py', '--problem', 'cru_clean.npz', '--out', 'neutral_prior.npz')" in STEPS
+      and STEPS.count("a += ['--neutral-prior', 'neutral_prior.npz']") == 2
+      and "ap.add_argument('--neutral-prior'" in src['gibbs.py'] and "ap.add_argument('--neutral-prior'" in src['dispersed_starts.py']
+      and 'void ss_offsets(const double *off, const double *eoff)' in src['gibbs.py'] and '\ndef np_theta_step(' in src['gibbs.py']
+      and src['gibbs.py'].count('ok &= selftest_neutral()') == 1 and '\ndef weights(' in open(f'{ROOT}/tools/neutral_prior.py').read()
+      and "'_neutral' if S.get('NEUTRAL_PRIOR')" in src['run_config.py'],
+      "notebook NEUTRAL_PRIOR = False (2026-11-27, the user's knob; True: neutral_prior.py after cleaning weights each "
+      "rupture's prior odds of on, each bin's weights averaging 1, so that the prior's own slip-rate profile has the targets' "
+      "shape (the log penalty by reweighted Newton on the dual), gibbs.py and dispersed_starts.py --neutral-prior; the kernel's "
+      "offsets (ss_offsets) in the sweep, its fast path, swaps and split/merge; each bin's fraction on by an exact Metropolis "
+      "step (np_theta_step); exact test selftest_neutral); run name _neutral")
+
 # every model setting recorded, in the figures' settings table, in the run name, in the summary PDF and documented
 MODEL_SETTINGS = [
-                  'MISFIT_SLIP', 'MISFIT_PALEO', 'MFD_GR', 'REWEIGHT', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
+                  'MFD_GR', 'REWEIGHT', 'NEUTRAL_PRIOR', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO',
                   'SLIP_RATE_FACTOR', 'RUN_MINUTES', 'FLOOR']
 _rc = src['run_config.py']
 check('setup(globals())' in cells[0][1] and 'g.update(derived_settings(g))' in STEPS

@@ -3452,13 +3452,27 @@ def np_theta_step(g, th, on, Tt):
     """NEUTRAL_PRIOR: one exact Metropolis step for every chain's and bin's theta = logit(pi_b), given the counts on:
     the conditional is log-concave (np_theta_ell), so Newton's method finds its mode m and curvature h, and an
     independence proposal, a Student t (NP_T_DF dof) centred on m with scale NP_T_INFL / sqrt(-h), depends on the counts
-    alone, not on theta, which keeps the step exact. Returns (the new thetas, the number accepted)."""
-    m = np.where(np.isfinite(th), th, 0.0)
-    for _ in range(30):                                  # Newton, each step at most 5 in theta
-        _, d1, d2 = np_theta_ell(m, on, Tt)
-        step = np.clip(-d1 / np.minimum(d2, -1e-12), -5.0, 5.0)
-        m = m + step
-        if np.max(np.abs(step)) < 1e-10:
+    alone, not on theta, which keeps the step exact: Newton starts from a point set by the counts (not from theta, which
+    made the proposal depend on theta where Newton had not converged, a bias found by selftest_neutral, 2026-11-27).
+    Returns (the new thetas, the number accepted)."""
+    # the start a function of the counts alone (never of theta), so that the proposal is too, converged or not: the
+    # log odds of the bin's share on, less its weights' mean offset
+    n_b = Tt['C'].sum(-1)
+    u_mean = (Tt['C'] * Tt['U']).sum(-1) / np.maximum(n_b, 1.0)
+    m = np.log(on + Tt['a']) - np.log(np.maximum(n_b - on, 0.0) + Tt['b']) - u_mean
+    f_m, d1, d2 = np_theta_ell(m, on, Tt)
+    for _ in range(100):                                 # Newton, each step halved until the density rises (it is
+        step = np.clip(-d1 / np.minimum(d2, -1e-12), -5.0, 5.0)   # log-concave, so this converges from anywhere)
+        t_ = np.ones_like(m)
+        for _ in range(40):
+            f_n, _, _ = np_theta_ell(m + t_ * step, on, Tt)
+            bad = f_n < f_m - 1e-12
+            if not bad.any():
+                break
+            t_ = np.where(bad, 0.5 * t_, t_)
+        m = m + t_ * step
+        f_m, d1, d2 = np_theta_ell(m, on, Tt)
+        if np.max(np.abs(t_ * step)) < 1e-12:
             break
     _, _, d2 = np_theta_ell(m, on, Tt)
     sc = NP_T_INFL / np.sqrt(np.maximum(-d2, 1e-12))
@@ -5639,6 +5653,72 @@ def selftest_even():
     return ok
 
 
+def selftest_neutral(backends=('c', 'numpy'), off=(1.0, -1.0), sweeps=40000, seed=47):
+    """NEUTRAL_PRIOR (--neutral-prior): two spike-and-slab rates in one bin with their own offsets to the prior's log odds
+    (logit pi_r = logit pi_b + o_r), a Gaussian row on each combination and one on their sum, swap moves between them (one
+    on moving to the other carries the offsets' difference), and the bin's fraction on drawn by np_theta_step, against a
+    grid integral with the fraction integrated out exactly: P(on) and E[log10 m | on] of each rate, and E[pi_b]."""
+    print(f'neutral prior (per-rupture offsets {off[0]:+g}, {off[1]:+g}): spike-and-slab with swaps vs a grid integral')
+    ok = True
+    o = np.asarray(off, float)
+    c0, d0, sig, Rb = np.array([1.0, 0.4]), 0.03, 0.02, 0.05
+    lo10, su, a_, b_ = np.array([-4.0, -4.0]), np.array([0.1, 0.1]), 1.0, 1.0
+    u = [np.linspace(l, min(8 * sv, 1.0), 2001) for l, sv in zip(lo10, su)]
+    gw = []
+    for ui, sv in zip(u, su):
+        ww = np.full(len(ui), ui[1] - ui[0])
+        ww[[0, -1]] *= 0.5
+        f = np.where(ui > 0, np.exp(-ui ** 2 / (2 * sv ** 2)), 1.0) * ww
+        gw.append(f / f.sum())
+    pgrid = np.linspace(0.0, 1.0, 400001)[1:-1]          # the bin's fraction on, Beta(1, 1), integrated out
+    th = np.log(pgrid) - np.log1p(-pgrid)
+    s1, s2 = 1.0 / (1.0 + np.exp(-(th + o[0]))), 1.0 / (1.0 + np.exp(-(th + o[1])))
+    dp = pgrid[1] - pgrid[0]
+    pz = {z: np.sum(((s1 if z[0] else 1 - s1) * (s2 if z[1] else 1 - s2))) * dp for z in ((0, 0), (1, 0), (0, 1), (1, 1))}
+    pzp = {z: np.sum(pgrid * ((s1 if z[0] else 1 - s1) * (s2 if z[1] else 1 - s2))) * dp for z in pz}
+    M1, M2 = np.meshgrid(10 ** u[0], 10 ** u[1], indexing='ij')
+
+    def Lb(m1, m2):
+        m1, m2 = np.broadcast_arrays(m1, m2)
+        return np.exp(-0.5 * ((c0[0] * m1 + c0[1] * m2 - d0) ** 2 + (m1 + m2 - Rb) ** 2) / sig ** 2)
+    L1, L2_, L12 = Lb(10 ** u[0], 0.0), Lb(0.0, 10 ** u[1]), Lb(M1, M2) * gw[0][:, None] * gw[1][None, :]
+    l00, l10, l01, l11 = float(Lb(0.0, 0.0)), gw[0] @ L1, gw[1] @ L2_, L12.sum()
+    w = {(0, 0): pz[(0, 0)] * l00, (1, 0): pz[(1, 0)] * l10, (0, 1): pz[(0, 1)] * l01, (1, 1): pz[(1, 1)] * l11}
+    W_ = sum(w.values())
+    p_on = [(w[(1, 0)] + w[(1, 1)]) / W_, (w[(0, 1)] + w[(1, 1)]) / W_]
+    e_u = [(pz[(1, 0)] * (gw[0] * u[0]) @ L1 + pz[(1, 1)] * (L12.sum(1) @ u[0])) / (w[(1, 0)] + w[(1, 1)]),
+           (pz[(0, 1)] * (gw[1] * u[1]) @ L2_ + pz[(1, 1)] * (L12.sum(0) @ u[1])) / (w[(0, 1)] + w[(1, 1)])]
+    e_pi = sum(pzp[z] * {(0, 0): l00, (1, 0): l10, (0, 1): l01, (1, 1): l11}[z] for z in pz) / W_
+    Gs = np.vstack([c0, np.array([1.0, 1.0])])
+    dv = np.array([d0, Rb])
+    for be in backends:
+        T = Target(sp.csc_matrix(Gs), dv, sig, 0.0, 10.0, logbox=(-3.0, 0.0, 0.0),
+                   pairs=(np.array([0]), np.array([1]), np.array([Gs[:, 0] @ Gs[:, 1]])))
+        T.zlo_vec = np.ascontiguousarray(lo10 * LN10)
+        T.ku_vec = np.ascontiguousarray(1.0 / (2.0 * (su * LN10) ** 2))
+        T.pkind = 3
+        T.ss = dict(bins=np.zeros(2, np.int64), B=1, nb=np.array([2.0]), a=a_, b=b_, off=o.copy())
+        K, sw = (8, sweeps) if be == 'c' else (4, sweeps // 10)
+        tr = sample(T, np.tile([0.03, 0.02], (K, 1)), sw, sw // 10, 1, be, 1, seed, monitor=(0, 1), verbose=False,
+                    keep_samples=False, swaps=True)
+        Mo = tr['mon'][:, sw // 10:, :]
+        for i in range(2):
+            on = (Mo[:, :, i] > 0).astype(float)
+            pr = on.mean()
+            zp = 0.0 if on.std() == 0 else (pr - p_on[i]) / np.sqrt(max(p_on[i] * (1 - p_on[i]), 1e-12) / ess(on))
+            uu = np.log10(Mo[:, :, i][Mo[:, :, i] > 0])
+            zu = (uu.mean() - e_u[i]) / (uu.std() / np.sqrt(max(1.0, ess(on) * pr)))
+            ok &= abs(zp) < 4 and abs(zu) < 4
+            print(f'   {be:5s} rate {i} (offset {o[i]:+g}): P(on) {pr:.4f} (exact {p_on[i]:.4f}, z {zp:+.2f}); E[log10 m | on] '
+                  f'{uu.mean():.4f} (exact {e_u[i]:.4f}, z {zu:+.2f}); swap acceptance {tr["swap_rate"].mean():.2f}')
+        pi_ = tr['hyper_pi'][:, sw // 10:, 0]
+        zpi = (pi_.mean() - e_pi) / (pi_.std() / np.sqrt(max(1.0, ess(pi_))))
+        ok &= abs(zpi) < 4
+        print(f'   {be:5s} the bin\'s fraction on: E[pi_b] {pi_.mean():.4f} (exact {e_pi:.4f}, z {zpi:+.2f})')
+    print('SELFTEST (neutral prior)', 'PASSED' if ok else 'FAILED')
+    return ok
+
+
 def selftest_learned_log(threads=(1, 2), b=0.5, mode='learned'):
     """REWEIGHT's weights on a log-space misfit (2026-11-27): selftest_mfdlog's two spike-and-slab rates, a Gaussian
     (slip) row and a bin row scored (1 - b) Gaussian + b log10 (--mfd-misfit gaussian+log10 with b = 1/2), each group's
@@ -6569,6 +6649,11 @@ def main():
                          'prediction an order of magnitude off is unlikely and two orders far more so (each section still one '
                          'measurement; spike-and-slab, each slip-rate prediction kept above zero); \'log10\', the log10 '
                          'Gaussian alone')
+    ap.add_argument('--neutral-prior', default=None, metavar='FILE',
+                    help="NEUTRAL_PRIOR (2026-11-27): each rupture's offset to spike-and-slab's prior log odds of on, from "
+                         "neutral_prior.py's FILE (neutral_prior.npz, made for this problem), so that the prior's own "
+                         "slip-rate profile has the targets' shape; each bin's fraction on then drawn by an exact Metropolis "
+                         "step (np_theta_step); not with --fractions-on collapsed")
     ap.add_argument('--mfd-summary', action='store_true',
                     help="MFD_GR (since 2026-11-27): the MFD scored by the model's own b and N5, not bin by bin: the bins' "
                          "rates summed to T0 (the rate above the lowest bin) and T1 (magnitude-weighted), scored by the "
@@ -6752,6 +6837,7 @@ def main():
         ok &= selftest_learned(threads=(2,), mode='learned-equal', Es=2.0, Ep=1.0)
         ok &= selftest_even()
         ok &= selftest_learned_log()
+        ok &= selftest_neutral()
         ok &= selftest_crossswap()
         ok &= selftest_crossswap(collapse=True, swap_frac=0.5)
         ok &= selftest_collapse()
@@ -7143,6 +7229,17 @@ def main():
             T.pkind = 3
             T.ss = dict(bins=bins, B=len(rows), nb=np.bincount(bins, minlength=len(rows)).astype(float), a=ss_a, b=ss_b,
                         collapse=a.fractions_on == 'collapsed')
+            if a.neutral_prior:                          # NEUTRAL_PRIOR: each rupture's offset to its bin's log odds
+                from neutral_prior import load_offsets
+                if a.fractions_on == 'collapsed':
+                    raise SystemExit('--neutral-prior needs the fractions on drawn (--fractions-on drawn)')
+                T.ss['off'] = load_offsets(a.neutral_prior, n)
+                o_ = T.ss['off']
+                print(f'neutral prior (--neutral-prior {a.neutral_prior}): each rupture\'s prior odds of on times its weight '
+                      f'w = e^o (o: 1/10/50/90/99%: ' + ' '.join(f'{v:+.2f}' for v in np.percentile(o_, [1, 10, 50, 90, 99]))
+                      + f'; each bin\'s weights averaging 1, largest departure {max(abs(np.mean(np.exp(o_[bins == b_])) - 1) for b_ in range(len(rows))):.1e}), '
+                      'so that the prior\'s own slip-rate profile has the targets\' shape; each bin\'s fraction on drawn by '
+                      'an exact Metropolis step')
             T.off_bounds = not a.no_off_bounds
             T.gam = 0.5 if a.slab == 'sqrt' else 0.0
     T.swap_frac = float(a.swap_fraction)

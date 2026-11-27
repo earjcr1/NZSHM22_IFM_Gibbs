@@ -79,6 +79,9 @@ def setup(g):
     jm = g.get('MMIN', 6.8)
     _check(num(jm) and 6.8 - 1e-9 <= jm <= 9 and abs(round((jm - 6.8) / 0.1) * 0.1 + 6.8 - jm) < 1e-9, 'MMIN', jm,
            'give the smallest magnitude kept, 6.8 (the lowest bin) or above, on the bins\' 0.1 steps')
+    _check(isinstance(g.get('NEUTRAL_PRIOR', False), bool), 'NEUTRAL_PRIOR', g.get('NEUTRAL_PRIOR'),
+           "use True (each rupture's prior odds weighted so that the prior's own slip-rate profile has the targets' shape) "
+           'or False')
     _check(isinstance(g.get('CSEP_REGION', False), bool), 'CSEP_REGION', g.get('CSEP_REGION'),
            'use True (the subsections and ruptures entirely outside the CSEP region left out) or False')
     _check(g['REWEIGHT'] in ('learned-equal', 'even', 'fixed', False), 'REWEIGHT', g['REWEIGHT'],
@@ -163,6 +166,7 @@ def record_config(**more):
             csep_region=g.get('CSEP_REGION', False),
             junction_cuts=g.get('JUNCTION_CUTS'), mmin=g.get('MMIN', 6.8),   # CSEP_REGION (2026-11-26); off for notebooks from before it
             datatypes_equal=g['REWEIGHT'],   # REWEIGHT since 2026-11-27 (the key kept for older runs' readers)
+            neutral_prior=g['NEUTRAL_PRIOR'],   # NEUTRAL_PRIOR (2026-11-27; run_config: False for notebooks from before it)
             plate_rate=g['PLATE_RATE'] and g['SLIP_RATE_FACTOR'] or None, paleo_misfit=g['PALEO_MISFIT'],
             mfd_misfit=g['MFD_MISFIT'], slip_misfit=g['SLIP_MISFIT'], cfm_sliprates=g['CFM_SLIPRATES'], cfm_file=g['CFM_CSV'],
             cfm_pref='mode', cfm_rounding=False, cfm_timeframe=g['CFM_TIMEFRAME'] and g['CFM_SLIPRATES'],
@@ -403,6 +407,10 @@ def after_cleaning():
         print(f'WARNING: RUN_DIR held a problem cleaned with other settings ({before}); the results in {g["RESULTS"]}/ were '
               'made on it, not on this one. Give each setting its own RUN_DIR.')
     fit = p['chi2_expect']
+    if g.get('NEUTRAL_PRIOR'):                            # NEUTRAL_PRIOR (2026-11-27): each rupture's prior odds weighted so
+        sh('neutral_prior.py', '--problem', 'cru_clean.npz', '--out', 'neutral_prior.npz')   # that the prior's own slip-rate
+    elif os.path.exists('neutral_prior.npz'):             # profile has the targets' shape; an earlier one removed otherwise
+        os.remove('neutral_prior.npz')
     print(f"cleaned problem: {p['G'].shape[0]} rows x {p['G'].shape[1]} ruptures; slip-rate sections {p['slip_sections']!r}; "
           f"MFD uncertainty {p['mfd_uncertainty']!r}" + ('; slip rates from the CFM (split normals)' if p['cfm_sliprates'] else '')
           + (f"; fit check: a draw's chi2 should be near {fit[0]:.0f} +- {fit[1]:.0f} if the uncertainties are right"
@@ -432,6 +440,8 @@ def gibbs_args(out, seed, plan, keep=True, init=None):
                                                       # 2026-11-25, sparse; 1000 before)
     a += ['--swap-cos', 0.99, '--swap-cos-cross', 0.99,   # swaps between near-duplicates, one threshold within a bin and across
           '--hyper-every', plan.get('hyper_every', 1), '--all-positive']
+    if g.get('NEUTRAL_PRIOR'):                         # NEUTRAL_PRIOR: the weights cleaning's step computed (after_cleaning)
+        a += ['--neutral-prior', 'neutral_prior.npz']
     if g.get('SPLIT_MERGE'):                           # SPLIT_MERGE (a notebook setting since 2026-11-26): split/merge moves
         a += ['--split-merge', g['SPLIT_MERGE'], '--rupture-set', g['RUPTURE_DIR']]
     return a + _terms(gibbs=True)
@@ -489,6 +499,8 @@ def starts_args():
          '--workers', g['THREADS'], '--out', 'starts.npy', '--floor', 10.0 ** g['FLOOR'], '--bins-block', g['BIN_BLOCK']]
     if g['MFD_GR'] and g['MFD_GR_TAU'] not in (None, 'summary'):   # the prior draws on a G-R curve, as the sampler scores the bins
         a += ['--mfd-gr-tau', g['MFD_GR_TAU']]
+    if g.get('NEUTRAL_PRIOR'):                           # the starts drawn from the prior the run samples under
+        a += ['--neutral-prior', 'neutral_prior.npz']
     fit = _terms()
     if fit or g['CFM_SLIPRATES']:                       # the polish: the run's model space, not NNLS's
         a += ['--fit-args', '--bins-block', g['BIN_BLOCK'], '--floor', 10.0 ** g['FLOOR'], '--snap-floor', *fit]

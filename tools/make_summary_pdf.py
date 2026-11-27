@@ -157,6 +157,7 @@ def main():
     mtau = None if msum else mtau
     gwts = bool(cfg.get('datatypes_equal'))            # DATATYPES_EQUAL (2026-11-18): the data types weighted to count equally
     gwl = cfg.get('datatypes_equal') in ('learned', 'learned-equal', 'even')   # REWEIGHT (2026-11-26/27): weights set in the run
+    rwmode = cfg.get('datatypes_equal')                # REWEIGHT's mode (recorded under its old key)
     mtau_unit = cfg.get('mfd_gr_tau_per') == 'unit'    # MFD_GR_TAU per sqrt(unit M) (2026-11-26); per step before
     mtau_step = (mtau * math.sqrt(0.1) if mtau_unit else mtau) if mtau else None   # a 0.1 step's tolerance, decades
     dsr = cfg.get('slip_along') or 'uniform'          # SLIP_ALONG_RUPTURE (2026-11-17): each rupture's slip along it
@@ -860,12 +861,19 @@ def main():
           ] + ([['MFD_MONOTONIC', str(mono), 'no magnitude bin\u2019s total above its lower neighbour\u2019s where the '
                  'targets do not rise' + (f', and where they rise, the rise capped {rise_cap[2]:g} sd above the target '
                                           'difference' if rise_cap else '') + ' (a hard constraint, gibbs.py --mfd-monotonic)']] if mono else []) + (
-          [['DATATYPES_EQUAL', repr('learned'), 'each data group\u2019s weight on its log likelihood (the slip rates with the '
-            'summed slip rates, the MFD bins, the paleo sites) drawn with the rates, per chain, at every recorded draw: '
-            'Jeffreys\u2019 prior, so each group settles where its misfit matches its uncertainties (variance components, '
-            'Fukuda & Johnson 2010; gibbs.py --group-weights learned); \u03c7\u00b2 as fitted and each group\u2019s misfit are '
-            'reported unweighted']] if gwl else
-          [['DATATYPES_EQUAL', repr('fixed'), 'each data group\u2019s log likelihood weighted so that the slip rates (with the summed '
+          [['REWEIGHT', repr('even'), 'each data group\u2019s weight on its log likelihood (the slip rates, the MFD, the paleo '
+            'sites) adjusted over burn-in as OpenSHA\u2019s even-fit reweighting does, until every group\u2019s RMS misfit (its '
+            'misfit over its expected value, square-rooted) is the same, then frozen for every chain (gibbs.py --group-weights '
+            'even); \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if rwmode == 'even' else
+          [['REWEIGHT', repr(rwmode), 'each data group\u2019s weight on its log likelihood drawn with the rates, per chain, at '
+            'every recorded draw, '
+            + ('every group with the same Gamma shape, so each pulls on the rates by the same share of the log of its misfit '
+               'whatever its number of measurements (its prior Jeffreys\u2019 truncated to 1/100-100; gibbs.py --group-weights '
+               'learned-equal)' if rwmode == 'learned-equal' else
+               'Jeffreys\u2019 prior, so each group settles where its misfit matches its uncertainties (variance components, '
+               'Fukuda & Johnson 2010; gibbs.py --group-weights learned)')
+            + '; \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if gwl else
+          [['REWEIGHT', repr('fixed'), 'each data group\u2019s log likelihood weighted so that the slip rates (with the summed '
             'slip rates), the MFD bins and the paleo rates count equally, each a third of their effective measurements in all '
             '(gibbs.py --group-weights); \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if gwts else []) + (
           [['MFD_GR_TAU', f'{mtau:g}', f'the bins scored jointly about each draw\u2019s G-R curve, its b and level drawn under '
@@ -877,7 +885,13 @@ def main():
                f'each pair of neighbouring bins\u2019 step within about {100 * (10 ** mtau - 1):.0f}% of the curve\u2019s, '
                'their mean level within the same')
             + ' (gibbs.py --mfd-gr-tau), in place of each bin\u2019s own PDF']]
-          if mtau else []) + [['SLIP_ALONG_RUPTURE', repr(dsr), 'each rupture’s slip spread along its subsections: '
+          if mtau else []) + (
+          [['MFD_GR', 'summary', 'the MFD scored by the model\u2019s own b and N5: its rate above M6.8 and its mean magnitude '
+            '(Aki\u2019s sufficient statistics) against their Gaussian under the catalogue\u2019s b, N5 and N scaling through '
+            'NZSHM22\u2019s partitioning, the bins\u2019 shape otherwise free (gibbs.py --mfd-summary)']] if msum else []) + (
+          [['NEUTRAL_PRIOR', 'True', 'each rupture\u2019s prior odds of being on weighted (each bin\u2019s weights averaging 1) '
+            'so that the prior\u2019s own slip-rate profile has the targets\u2019 shape rather than the rupture set\u2019s '
+            'combinatorial one (neutral_prior.py; gibbs.py --neutral-prior)']] if cfg.get('neutral_prior') else []) + [['SLIP_ALONG_RUPTURE', repr(dsr), 'each rupture’s slip spread along its subsections: '
           + ('UCERF3’s sqrt-sine taper by area, its average kept (less near the ends, up to 1.31 times it mid-rupture)'
              if dsr == 'tapered' else 'the same average slip on each, as the inputs have it')],
           ['MOMENT_CONSTANT', f'{mcon:g}', 'c in M\u2080 = 10^(1.5 Mw + c) N m, each rupture\u2019s average slip M\u2080 / (\u03bcA) '
