@@ -19,9 +19,9 @@ from the NNLS fit itself such rows sit tens of decades below their targets, and 
 With the sampler's other terms and constraints given as gibbs.py takes them (the user's request, 2026-11-17: the best fit
 in exactly the sampler's model space but for the prior), the fit also counts the balance term (--down-the-middle) and the
 summed slip rates (--slip-sum, --slip-sum-l0, --cross-sections) as the Gaussian rows they are, and keeps the monotonic MFD
-(--mfd-monotonic, --mfd-rise-sd; cru_common.mfd_monotonic, the same pairs) and each strip's share of the plate rate
+(--mfd-monotonic: the whole MFD non-increasing, cru_common.mfd_monotonic, the same constraints) and each strip's share of the plate rate
 (--plate-rate; plate_rate.plate_rows) within their limits, by an augmented Lagrangian around L-BFGS-B (each constraint
-normalized: a monotonic pair by the lower bin's target, a strip's share as it is) to --con-tol, then scaled exactly inside
+normalized: a monotonic constraint by the upper bin's target (the lowest bin's cap by its own), a strip's share as it is) to --con-tol, then scaled exactly inside
 them as gibbs.py scales a start. No prior: not the slab, its floor and soft top, nor the fractions on; the rates below the
 slab floor are still at --lower (gibbs.py switches them off when it starts from the fit).
 
@@ -181,7 +181,7 @@ def terms_key(a):
                      if a.slip_sum else 'slip_sum=',
                      f'cross_sections={a.cross_sections}' if (a.slip_sum or a.plate_rate) else 'cross_sections=',
                      f'plate_rate={a.plate_rate or ""}',
-                     f'mfd_monotonic={a.mfd_rise_sd:g}' if a.mfd_monotonic else 'mfd_monotonic=',
+                     'mfd_monotonic=whole' if a.mfd_monotonic else 'mfd_monotonic=',   # the whole MFD since 2026-11-30
                      f'mfd_step={a.mfd_step_sd:g}' if getattr(a, 'mfd_step_sd', None) is not None else 'mfd_step='])
 
 
@@ -214,13 +214,20 @@ def sampler_terms(P, a):
         extra.append(('summed slip rates', sp_.csr_matrix(A_ss), np.asarray(b_ss, float)))
     if a.mfd_monotonic:
         from cru_common import mfd_monotonic
-        MM = mfd_monotonic(P, a.bins_block, a.lowest_bin, a.bin_width, a.mfd_rise_sd)
+        MM = mfd_monotonic(P, a.bins_block, a.lowest_bin, a.bin_width)
+        if MM['cons'] is None:
+            raise SystemExit('--mfd-monotonic needs the MFD\'s fixed parts, saved by cleaning since 2026-11-30: clean again')
         n = P['G'].shape[1]
-        C = sp_.lil_matrix((len(MM['pairs']), n))
-        for q, (k, k1) in enumerate(MM['pairs']):
-            C[q, MM['members'][k]] = MM['rhos'][q] / MM['R'][k]
-            C[q, MM['members'][k1]] = -1.0 / MM['R'][k]
-        cons.append(('the monotonic MFD', C.tocsr(), np.zeros(len(MM['pairs'])), np.full(len(MM['pairs']), np.inf)))
+        cm_ = MM['cons']                                 # the whole MFD non-increasing: total_k - total_k1 >= -allow, each row
+        C = sp_.lil_matrix((len(cm_), n))                # over the upper bin's target (or the lower's, for the lowest's cap)
+        sc_ = np.array([MM['R'][k1 if k1 >= 0 else k] for k, k1, _, _, _ in cm_])
+        for q, (k, k1, _, _, _) in enumerate(cm_):
+            if k >= 0:
+                C[q, MM['members'][k]] = 1.0 / sc_[q]
+            if k1 >= 0:
+                C[q, MM['members'][k1]] = -1.0 / sc_[q]
+        cons.append(('the monotonic MFD', C.tocsr(), np.array([-al / s_ for (_, _, al, _, _), s_ in zip(cm_, sc_)]),
+                     np.full(len(cm_), np.inf)))
     if a.plate_rate is not None:
         from plate_rate import parse_limits, plate_rows
         lo_p, hi_p = parse_limits(a.plate_rate)
@@ -285,18 +292,11 @@ def polish_feasible(m, cons, a, P):
     for name_, C_, lo_, hi_ in cons:
         if name_ == 'the monotonic MFD':
             from cru_common import mfd_monotonic
-            MM = mfd_monotonic(P, a.bins_block, a.lowest_bin, a.bin_width, a.mfd_rise_sd)
-            fixed = 0
-            for _ in range(len(MM['pairs']) + 1):
-                tot = np.array([m[mm].sum() for mm in MM['members']])
-                bad = [(k, k1, rho) for (k, k1), rho in zip(MM['pairs'], MM['rhos']) if tot[k1] > rho * tot[k]]
-                if not bad:
-                    break
-                k, k1, rho = bad[0]
-                m[MM['members'][k1]] *= rho * tot[k] / tot[k1] * (1 - 1e-9)
-                fixed += 1
+            from cru_common import mfd_monotonic_repair
+            MM = mfd_monotonic(P, a.bins_block, a.lowest_bin, a.bin_width)
+            fixed = mfd_monotonic_repair(MM, m)
             if fixed:
-                said.append(f'{fixed} bins scaled down to their lower neighbour for the monotonic MFD')
+                said.append(f'{fixed} bins scaled down to what their lower neighbour allows for the monotonic MFD (the whole MFD)')
     return m, '; '.join(said)
 
 
@@ -340,7 +340,7 @@ def main():
     ap.add_argument('--al-rounds', type=int, default=20, help='augmented-Lagrangian rounds at most (default 20)')
     ap.add_argument('--out', default=None, help='output stem (default: nnls/fitted_vectors next to --problem)')
     a = ap.parse_args()
-    a.mfd_rise_sd, a.lowest_bin, a.bin_width, a.mfd_step_sd = 0.89, 6.8, 0.1, None   # fixed since 2026-11-23, as gibbs.py
+    a.lowest_bin, a.bin_width, a.mfd_step_sd = 6.8, 0.1, None   # fixed since 2026-11-23, as gibbs.py
     here = os.path.dirname(os.path.abspath(a.problem))
     out = a.out or os.path.join(here, 'nnls', 'fitted_vectors')
     os.makedirs(os.path.dirname(out) or '.', exist_ok=True)

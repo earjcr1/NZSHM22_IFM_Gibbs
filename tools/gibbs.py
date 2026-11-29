@@ -6238,6 +6238,51 @@ def selftest_band(backends=('c', 'numpy')):
                 extra = f'; E[log10 m | on] {uu.mean():.4f} (exact {er1:.4f}, z {zu:+.2f})'
             print(f'   {be:5s} MFD capped rise (rho 1.5), rate {i}: P(on) {p:.4f} (exact {pr_on[i]:.4f}, z {zp:+.2f}; '
                   f'flat {pm_on[i]:.4f}){extra}')
+    # the whole MFD non-increasing (--mfd-monotonic since 2026-11-30): the upper bin may exceed the lower by an allowance
+    # al, the fixed parts' drop between them, the row eps (m0 - m1) with target -eps al kept at a residual of 0 or more,
+    # eps (m0 - m1 + al) >= 0: a constraint row with a target, so m1 may be on with m0 off, below al
+    al = 0.05
+
+    def exact_allow(al_):
+        def Lb(m1, m2):
+            Y = np.stack(np.broadcast_arrays(m1 + 0.7 * m2, 0.5 * m1 + m2), -1)
+            return np.exp(-0.5 * np.sum((Y - dM) ** 2, -1) / sig ** 2)
+        L1, L2 = Lb(10 ** u[0], 0.0), Lb(0.0, 10 ** u[1])
+        L12 = Lb(M1, M2) * (M2 <= M1 + al_) * gw[0][:, None] * gw[1][None, :]
+        w00, w10, w01, w11 = Lb(0.0, 0.0), gw[0] @ L1, gw[1] @ (L2 * (10 ** u[1] <= al_)), L12.sum()
+        W = w00 + w10 + w01 + w11
+        return [(w10 + w11) / W, (w01 + w11) / W], ((gw[0] * u[0]) @ L1 + L12.sum(1) @ u[0]) / (w10 + w11)
+    pa_on, ea1 = exact_allow(al)
+    for be in backends:
+        Gm = sp.csc_matrix(np.vstack([Gs, [eps_m, -eps_m]]))
+        T = Target(Gm, np.r_[dM, -eps_m * al], sig, 0.0, 10.0, logbox=(-3.0, 0.0, 0.0))
+        T.n_data = T.n_fit = 2
+        T.zlo_vec = np.ascontiguousarray(lo10 * LN10)
+        T.ku_vec = np.ascontiguousarray(1.0 / (2.0 * (su * LN10) ** 2))
+        T.pkind = 3
+        T.ss = dict(bins=np.array([0, 1], np.int64), B=2, nb=np.array([1.0, 1.0]), a=a_, b=b_)
+        T.add_limits([2], 0.0, np.inf, eps_m * 1e-15, 'the whole MFD\'s monotonicity')
+        K, sw = (8, 40000) if be == 'c' else (4, 4000)
+        tr = sample(T, np.tile([0.4, 0.1], (K, 1)), sw, sw // 10, 1, be, 1, 23, monitor=(0, 1), verbose=False,
+                    keep_samples=False)
+        Mo = tr['mon'][:, sw // 10:, :]
+        ok &= int(tr['band_outside'].max()) == 0 and bool((Mo[:, :, 1] <= Mo[:, :, 0] + al * (1 + 1e-9)).all())
+        for i in range(2):
+            on = (Mo[:, :, i] > 0).astype(float)
+            p = on.mean()
+            if on.std() == 0:
+                zp = 0.0 if on.size * min(pa_on[i], 1 - pa_on[i]) < 5 else np.inf
+            else:
+                zp = (p - pa_on[i]) / np.sqrt(max(pa_on[i] * (1 - pa_on[i]), 1e-12) / ess(on))
+            ok &= abs(zp) < 4
+            extra = ''
+            if i == 0:
+                uu = np.log10(Mo[:, :, 0][Mo[:, :, 0] > 0])
+                zu = (uu.mean() - ea1) / (uu.std() / np.sqrt(max(1.0, ess(on) * p)))
+                ok &= abs(zu) < 4
+                extra = f'; E[log10 m | on] {uu.mean():.4f} (exact {ea1:.4f}, z {zu:+.2f})'
+            print(f'   {be:5s} MFD allowance (upper <= lower + {al:g}), rate {i}: P(on) {p:.4f} (exact {pa_on[i]:.4f}, '
+                  f'z {zp:+.2f}; flat {pm_on[i]:.4f}){extra}')
     # the plate rate (--plate-rate): the spike-and-slab problem, with a constraint row outside the likelihood,
     # eps (m0 - 0.5 m1), kept within eps [0.3, 0.5]: limits on both sides, on a row with coefficients of both signs (as a
     # fault slipping against the plate motion gives); it forbids m0 off, and cuts m0's upper side, which m1 on relieves
@@ -6938,14 +6983,13 @@ def main():
     ap.add_argument('--mfd-gr-tau-per', choices=('unit', 'step'), default='unit',
                     help='--mfd-gr-tau\'s units: per sqrt(unit M) (default) or per step (runs before 2026-11-26)')
     ap.add_argument('--mfd-monotonic', action='store_true',
-                    help='with --bins-block\'s magnitude bins: in every draw, wherever a bin\'s target is not above the next '
-                         'lower bin\'s (neighbouring bins, counted up from --lowest-bin in steps of --bin-width; a bin '
-                         'cleaning removed breaks the pair), its total rate is not above that bin\'s either, and where the '
-                         'target rises the rise is capped (--mfd-rise-sd): a hard '
-                         'constraint, alongside --band or --positive or alone. Kept by constraint rows, each '
-                         'eps x (rho x lower bin total - upper bin total) >= 0, rho = 1 except where the target rises, with eps = 1e-9, '
-                         'which add at most about 1e-20 to '
-                         'chi2; a start that breaks it is scaled down bin by bin first')
+                    help='with --bins-block\'s magnitude bins: in every draw the whole MFD is non-increasing (since '
+                         '2026-11-30, the user\'s request), each 0.1 bin\'s total plus the MFD\'s fixed off-fault and '
+                         'sub-seismogenic rates there (saved by cleaning; cru_common.mfd_monotonic), from the bin below '
+                         'the lowest up: a hard constraint, alongside --band or --positive or alone. Kept by constraint '
+                         'rows, each eps x (lower bin total - upper bin total) with target -eps x the fixed parts\' drop '
+                         'between them, at a residual of 0 or more (eps = 1e-9: at most about 1e-20 on chi2); a start '
+                         'that breaks it is scaled down bin by bin first')
     ap.add_argument('--cross-sections', default='all', choices=['all', 'between'],
                     help='--slip-sum and --plate-rate: their strips of cross-sections perpendicular to the plate motion '
                          '(Beavan et al. 2002\'s Euler pole), the subsections\' mean trace length wide (8.5 km at 211,000 '
@@ -7039,9 +7083,10 @@ def main():
     a = ap.parse_args()
     # fixed since 2026-11-23 (their options removed, the user's request): the diagnostics beside the problem, the slab
     # log-uniform, no hierarchical prior, transfer moves, all-rows positivity (--all-positive, per group, remains) or MFD
-    # step term, the monotonic MFD's rise cap 0.89, the bins from 6.8 in steps of 0.1, the C kernel, histograms 0.01 wide
+    # step term, the bins from 6.8 in steps of 0.1, the C kernel, histograms 0.01 wide (the monotonic MFD's rise cap went
+    # with its rule's change to the whole MFD, 2026-11-30)
     a.prelim, a.slab, a.s_range, a.mu_prior, a.s_fixed, a.pnc_pilot, a.pnc_scale = None, 'log', '0.05,5', '-6,10', None, None, 1.0
-    a.transfers, a.positive, a.mfd_step_sd, a.mfd_rise_sd = None, False, None, 0.89
+    a.transfers, a.positive, a.mfd_step_sd = None, False, None
     a.lowest_bin, a.bin_width, a.backend, a.hist_width = 6.8, 0.1, 'c', 0.01
     if a.selftest is None and not str(a.prior).startswith('spikeslab'):
         raise SystemExit(f'--prior {a.prior}: only spike-and-slab remains (spikeslab or spikeslab:A:TOP:a:b); the other priors '
@@ -7221,32 +7266,37 @@ def main():
         if a.bins_block not in P['block_names']:
             raise SystemExit(f'--mfd-monotonic: no row block named {a.bins_block!r} (--bins-block)')
         from cru_common import mfd_monotonic
-        MM_ = mfd_monotonic(P, a.bins_block, a.lowest_bin, a.bin_width, a.mfd_rise_sd)   # shared with best_fit_as_fitted.py
-        Rm, mlo, members = MM_['R'], MM_['lo'], MM_['members']
-        flat, rise, skipped, pairs_m, rhos = MM_['flat'], MM_['rise'], MM_['skipped'], MM_['pairs'], MM_['rhos']
-        # the upper bin's total may be up to rho times the lower's: 1 where the target does not rise; where it rises,
-        # the ratio at the lower bin's target of the target difference plus --mfd-rise-sd sd of it (from the two bins'
-        # uncertainties), the median distance of the other pairs' walls above their target differences with the NZSHM22
-        # inputs (0.89 sd): a ratio, so the cap limits the MFD's shape and not its level
+        try:
+            MM_ = mfd_monotonic(P, a.bins_block, a.lowest_bin, a.bin_width)   # shared with best_fit_as_fitted.py, dispersed_starts.py
+        except ValueError as e:
+            raise SystemExit(f'--mfd-monotonic: {e}')
+        if MM_['cons'] is None:
+            raise SystemExit('--mfd-monotonic needs the MFD\'s fixed parts (off-fault and sub-seismogenic), saved by cleaning '
+                             'from the rupture set since 2026-11-30: clean again')
+        Rm, mlo, members, cons_m = MM_['R'], MM_['lo'], MM_['members'], MM_['cons']
+        # since 2026-11-30 (the user's request) the whole MFD each draw implies, the bins' totals plus the off-fault and
+        # sub-seismogenic parts, is kept non-increasing: a row eps (total_k - total_k1) with target -eps allow, kept at a
+        # residual of 0 or more, eps (total_k - total_k1 + allow) >= 0 (cru_common.mfd_monotonic)
         eps = 1e-9
-        C = sp.lil_matrix((len(pairs_m), n))
-        for q, (k, k1) in enumerate(pairs_m):
-            C[q, members[k]] = eps * rhos[q]
-            C[q, members[k1]] = -eps
-        G_fit, d_fit = sp_csc(sp.vstack([sp.csr_matrix(G_fit), C.tocsr()])), np.r_[d_fit, np.zeros(len(pairs_m))]
-        mono = dict(pairs=pairs_m, rhos=rhos, members=members, mlo=mlo, eps=eps,
-                    rows=np.arange(n_fit, n_fit + len(pairs_m)))
-        name = lambda k: f'{mlo[k]:.2f}-{mlo[k] + a.bin_width:.2f}'
-        print(f'MFD monotonic: in every draw, a bin\'s total rate is not above the next lower bin\'s wherever its target is '
-              f'not: {len(flat)} pairs of neighbouring bins (from {name(flat[0][0])} up)' if flat else
-              'MFD monotonic: no pair of neighbouring bins has a target that is not increasing')
-        for k, k1 in rise:
-            print(f'   {name(k)} -> {name(k1)}: the target rises ({Rm[k]:.3e} -> {Rm[k1]:.3e}, a ratio of {Rm[k1] / Rm[k]:.3f}), '
-                  f'so the upper bin\'s total is at most {rhos[pairs_m.index((k, k1))]:.3f} times the lower\'s (the target '
-                  f'difference plus {a.mfd_rise_sd:g} sd of it, as a ratio at the lower bin\'s target)')
-        if skipped:
-            print('   pairs left free (' + ('the target increases, or ' if a.mfd_rise_sd < 0 else '')
-                  + 'a bin cleaning removed lies between): ' + ', '.join(f'{name(k)} -> {name(k1)}' for k, k1 in skipped))
+        C = sp.lil_matrix((len(cons_m), n))
+        for q, (k, k1, al, _, _) in enumerate(cons_m):
+            if k >= 0:
+                C[q, members[k]] = eps
+            if k1 >= 0:
+                C[q, members[k1]] = -eps
+        d_m = np.array([-eps * al for _, _, al, _, _ in cons_m])
+        G_fit, d_fit = sp_csc(sp.vstack([sp.csr_matrix(G_fit), C.tocsr()])), np.r_[d_fit, d_m]
+        mono = dict(cons=cons_m, MM=MM_, members=members, mlo=mlo, eps=eps, rows=np.arange(n_fit, n_fit + len(cons_m)),
+                    pairs=cons_m)
+        cap_ = [c_ for c_ in cons_m if c_[0] < 0]
+        print(f'MFD monotonic: in every draw the whole MFD is non-increasing, each bin\'s total plus the MFD\'s fixed '
+              f'off-fault and sub-seismogenic rates (the partition at N5 {MM_["fixed_n5"]:.4g}, b {MM_["fixed_b"]:.4g}): '
+              f'{len(cons_m)} constraints between neighbouring 0.1 bins, M{cons_m[0][3]:.2f} to M{cons_m[-1][4]:.2f}; a bin may '
+              'exceed its lower neighbour by the fixed parts\' drop between them ('
+              + ', '.join(f'M{m1:.2f} {al / Rm[k1]:.2f}' for k, k1, al, _, m1 in cons_m if k >= 0 and k1 >= 0 and al > 0)
+              + ' of its target), none from where they end'
+              + ''.join(f'; M{m1:.2f}, the lowest bin, at most {al:.3e} per year ({al / Rm[k1]:.2f} of its target: the fixed '
+                        f'parts\' drop from M{m0:.2f})' for k, k1, al, m0, m1 in cap_))
     plate = None                                   # --plate-rate's constraint rows follow --mfd-monotonic's
     if a.plate_rate is not None:
         from plate_rate import describe_limits, describe_plate, parse_limits, plate_rows
@@ -7811,27 +7861,19 @@ def main():
             raise SystemExit('--mfd-monotonic is not implemented for transfer moves or the hierarchical prior')
         T.add_limits(mono['rows'], 0.0, np.inf, mono['eps'] * 1e-15, 'the MFD\'s monotonicity')
         X0 = np.array(X0, np.float64)
+        from cru_common import mfd_monotonic_repair
         fixed = 0
         for _round in range(5):                    # the prior's support first (rates below the slab floor are off, so
             off_ = (T.init(X0 if scale is None else X0 / scale) == 0) & (X0 > 0)   # a bin's total may drop; 2026-11-23:
             X0[off_] = 0.0                         # a start with 7 such rates broke the M8.4 pair after the snap), then
-            fixed_r = 0                            # the repair, until neither changes the start
-            for x in X0:                           # a start that breaks it: each offending bin scaled down to its neighbour
-                for _ in range(len(mono['pairs']) + 1):
-                    tot = np.array([x[m].sum() for m in mono['members']])
-                    bad = [(k, k1, rho) for (k, k1), rho in zip(mono['pairs'], mono['rhos']) if tot[k1] > rho * tot[k]]
-                    if not bad:
-                        break
-                    k, k1, rho = bad[0]
-                    x[mono['members'][k1]] *= rho * tot[k] / tot[k1] * (1 - 1e-9)
-                    fixed_r += 1
+            fixed_r = sum(mfd_monotonic_repair(mono['MM'], x) for x in X0)   # the repair, until neither changes the start
             fixed += fixed_r
             if not fixed_r and not off_.any():
                 break
         Us = T.init(X0 if scale is None else X0 / scale)
         left = T.band_outside(T.residual(Us))
         if fixed:
-            print(f'MFD monotonic: the start breaks it; bins scaled down to their lower neighbour {fixed} times over the '
+            print(f'MFD monotonic: the start breaks it; bins scaled down to what their lower neighbour allows {fixed} times over the '
                   f'{len(X0)} chains')
         if left.any():
             raise SystemExit(f'MFD monotonic: the start leaves {left.max()} rows outside {T.band["what"]}; the constraints '

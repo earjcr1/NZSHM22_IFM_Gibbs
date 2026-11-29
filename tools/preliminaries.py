@@ -778,6 +778,34 @@ def main():
         in_R = np.full(len(d), np.nan)                   # their targets per year
         in_R[brows] = R_in
         mfd_gr_info = (args.mfd_gr, pdf_th, pdf_best, pdf_q84, bgrid, shape_rows, in_rel, in_R)
+    mfd_fixed_info = None                                # MFD_MONOTONIC (since 2026-11-30, the user's): the MFD's fixed parts,
+    if args.from_rupture_set and args.bins_block in bnames:   # off-fault and sub-seismogenic, so the sampler can keep the
+        import mfd_gr as mg_f                              # whole MFD non-increasing (cru_common.mfd_monotonic)
+        try:
+            parts_f = parts if args.mfd_gr else mg_f.load_parts(args.from_rupture_set)
+            if args.mfd_gr:                              # the central partition, as the bins' targets: b's mean, N(b) there,
+                kn_f = GB['knobs']                       # s = 1, m's middle value
+                b_f = float(kn_f['b'][1])
+                n5_f = float(mg_f.n_of_b(kn_f, b_f)) * (float(kn_f['m'][1]) if kn_f.get('m') else 1.0)
+            else:                                        # NZSHM22's run, as its bins' targets
+                n5_f, b_f = float(parts_f['n5_run']), float(parts_f['b_run'])
+            c_f = mg_f.components(parts_f, n5_f, b_f)
+            fix_f = c_f['off'] + c_f['sub']
+            Pf = dict(G=G, d=d, block=block, block_names=bnames, keep_rows=keep_r)
+            rows_f, R_f, _, lo_f = magnitude_bins(Pf, args.bins_block, args.lowest_bin, args.bin_width)
+            ib_f = [mg_f.ci(l_ + args.bin_width / 2) for l_ in lo_f]
+            dev_f = float(np.max(np.abs(c_f['supra'][ib_f] / R_f - 1.0)))
+            say(f'== the MFD\'s fixed parts (for MFD_MONOTONIC: the whole MFD, the model\'s bins plus these, kept non-increasing; '
+                f'mfd_gr.py): off-fault and sub-seismogenic rates of the partition at N5 {n5_f:.4g}, b {b_f:.4g}; '
+                f'{fix_f[ib_f[0] - 1]:.3e} per year at M{mg_f.X[ib_f[0] - 1]:.2f} below the lowest bin, {fix_f[ib_f[0]]:.3e} at '
+                f'M{mg_f.X[ib_f[0]]:.2f}, 0 from M{mg_f.X[np.flatnonzero(fix_f > 0).max() + 1]:.2f}; its supra-seismogenic part '
+                f'against the bins\' targets: largest relative difference {dev_f:.1e}')
+            if dev_f > 1e-3:
+                say('   WARNING: the bins\' targets are not this partition\'s supra-seismogenic MFD; MFD_MONOTONIC\'s whole MFD '
+                    'would mix two partitions')
+            mfd_fixed_info = (mg_f.X.copy(), fix_f, n5_f, b_f)
+        except (OSError, ValueError) as e:
+            say(f'   the MFD\'s fixed parts not found ({e}); MFD_MONOTONIC will need them')
     sd = detect_slip_rows(d_raw, info, keep_r)          # slip-rate rows: leading rows up to the first zero-forcing row
     if sd is not None and det is not None and np.intersect1d(sd[0], det).size:
         sd = None                                        # overlaps the bin rows: not a usable detection
@@ -984,6 +1012,10 @@ def main():
                  mfd_gr_shape=None if mfd_gr_info is None else mfd_gr_info[5],
                  mfd_in_rel=None if mfd_gr_info is None else mfd_gr_info[6],
                  mfd_in_R=None if mfd_gr_info is None else mfd_gr_info[7],
+                 mfd_fixed_x=None if mfd_fixed_info is None else mfd_fixed_info[0],     # MFD_MONOTONIC's fixed parts
+                 mfd_fixed=None if mfd_fixed_info is None else mfd_fixed_info[1],         # (off-fault + sub-seismogenic)
+                 mfd_fixed_n5=None if mfd_fixed_info is None else mfd_fixed_info[2],      # per 0.1 bin, and the partition's
+                 mfd_fixed_b=None if mfd_fixed_info is None else mfd_fixed_info[3],       # N5 and b
                  split_lo2=None if L2_raw is None else L2_raw[keep_r], split_hi2=None if H2_raw is None else H2_raw[keep_r],
                  **({} if PDF is None else dict(slip_pdf_key=PDF['key'][keep_r], slip_pdf_mode=PDF['mode'][keep_r],
                                                 slip_pdf_slo=PDF['slo'][keep_r], slip_pdf_shi=PDF['shi'][keep_r],

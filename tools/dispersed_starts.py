@@ -191,9 +191,11 @@ def main():
             jobs.append((k, os.path.abspath(a.problem), f_, os.path.join(tmp, f'start{k + 1:02d}'), fit_args, stops))
         # a polished start the sampler would refuse (2026-11-24: a start drained to a total rate of 0, 127 rates on, stopped
         # a run's calibration): the sampler's own tests, with the rates below the slab floor off as it sets them, are that
-        # every data row (the slip rates, the paleo sites, the bins) is predicted above zero and, with --mfd-monotonic, no
-        # bin above its lower neighbour beyond its ratio; a start that fails is redrawn from the prior and polished again
+        # every data row (the slip rates, the paleo sites, the bins) is predicted above zero and, with --mfd-monotonic, the
+        # whole MFD non-increasing (since 2026-11-30); a start that fails is redrawn from the prior and polished again
         mono_ = mfd_monotonic(P, a.bins_block) if '--mfd-monotonic' in fit_args else None
+        if mono_ is not None and mono_['cons'] is None:
+            raise SystemExit('--mfd-monotonic needs the MFD\'s fixed parts, saved by cleaning since 2026-11-30: clean again')
 
         def infeasible(x):
             xs = np.where(x >= a.floor * (1.0 - 1e-9), x, 0.0)
@@ -201,7 +203,9 @@ def main():
             broken = 0
             if mono_ is not None:
                 tot = np.array([xs[m].sum() for m in mono_['members']])
-                broken = sum(1 for (k_, k1_), rho in zip(mono_['pairs'], mono_['rhos']) if tot[k1_] > rho * tot[k_] * (1 + 1e-6))
+                t_ = lambda k_: tot[k_] if k_ >= 0 else 0.0
+                broken = sum(1 for k_, k1_, al_, _, _ in mono_['cons']
+                             if t_(k_) - t_(k1_) + al_ < -1e-6 * max(t_(k_), t_(k1_), abs(al_), 1e-300))
             return zero, broken
 
         attempt = [0] * a.chains

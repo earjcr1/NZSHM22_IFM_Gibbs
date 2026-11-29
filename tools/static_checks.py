@@ -202,12 +202,18 @@ check(not re.findall(r'^SLIP_BAND = ', cells[0][1], re.M) and 'slip_band' not in
       'limits\' exact test (selftest_band) in both self-test sets and set_groups checked against set_positive and set_band')
 check(retired('MFD_MONOTONIC', False) and 'mfd_monotonic' in _cfg_keys
       and any("a += ['--mfd-monotonic']" in c for c in [NBALL]) and not any('MFD_RISE_SD' in c for c in [NBALL])
-      and "'--mfd-monotonic'" in src['gibbs.py'] and "a.transfers, a.positive, a.mfd_step_sd, a.mfd_rise_sd = None, False, None, 0.89" in src['gibbs.py']
-      and "'monotonicity')" in src['gibbs.py'].split('\ndef selftest_band')[1].split('\ndef ')[0],
+      and "'--mfd-monotonic'" in src['gibbs.py'] and 'mfd_rise_sd' not in src['gibbs.py'] and 'rise_sd' not in src['cru_common.py']
+      and "'monotonicity')" in src['gibbs.py'].split('\ndef selftest_band')[1].split('\ndef ')[0]
+      and "MFD allowance (upper <= lower +" in src['gibbs.py'].split('\ndef selftest_band')[1].split('\ndef ')[0]
+      and '\ndef mfd_monotonic_repair(' in src['cru_common.py'] and 'mfd_fixed=None if mfd_fixed_info is None' in src['preliminaries.py']
+      and "mfd_fixed=z['mfd_fixed']" in src['cru_common.py'] and "MM['cons'] is None" in open(f'{ROOT}/tools/best_fit_as_fitted.py').read(),
       'MFD_MONOTONIC off, out of the notebook since 2026-11-27 (run_config.RETIRED, the user\'s request; before: on since the user\'s commit 90b520a, 2026-11-24; off by default from 2026-11-09, True from '
       'November 10th, out of the notebook from November 4th), '
-      'recorded and passed to gibbs.py --mfd-monotonic (a rising target\'s rise capped at --mfd-rise-sd 0.89 sd), with its '
-      'exact test in the band\'s self-test')
+      'recorded and passed to gibbs.py --mfd-monotonic; since 2026-11-30 (the user\'s request) the whole MFD is kept '
+      'non-increasing, the bins\' totals plus the fixed off-fault and sub-seismogenic parts that cleaning saves (mfd_fixed), '
+      'from the bin below the lowest (its cap, the user\'s choice) up, no rise allowance (--mfd-rise-sd gone); the same '
+      'constraints in gibbs.py, best_fit_as_fitted.py and dispersed_starts.py; exact tests in the band\'s self-test (flat, '
+      'capped rise, and the allowance)')
 check('\ndef check_bin_magnitudes(' in src['cru_common.py'] and 'check_bin_magnitudes(load_problem(args.out)' in src['preliminaries.py']
       and "raise SystemExit(f'magnitude bins: {e}')" in src['preliminaries.py'],
       'cleaning checks every bin row\'s ruptures against its edges by the rupture set\'s magnitudes (cru_common.check_bin_magnitudes) and stops if one lies outside')
