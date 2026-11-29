@@ -351,7 +351,7 @@ def main():
     pmr = [tuple(float(x) for x in m.groups()) for m in (re.search(pm_re, t, re.M) for t in logs) if m] if pmis != 'gaussian' else []
     if pmis != 'gaussian' and not pmr:
         MISSING.append('paleo misfit term')
-    mm_re = r'^MFD misfit \((?:--mfd-misfit log10;|log10 part,).*?\): ([\d.]+) on average \(5-95% ([\d.]+)-([\d.]+)\)'
+    mm_re = r'^MFD misfit \((?:--mfd-misfit log10;|log10 part,|pdf,).*?\): ([\d.]+) on average \(5-95% ([\d.]+)-([\d.]+)\)'
     mmr = [tuple(float(x) for x in m.groups()) for m in (re.search(mm_re, t, re.M) for t in logs) if m] if mmis != 'gaussian' else []
     if mmis != 'gaussian' and not mmr and not mtau:     # (with MFD_GR_TAU the bins' term is the G-R curve's, above)
         MISSING.append('MFD misfit term')

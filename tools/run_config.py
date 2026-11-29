@@ -62,15 +62,16 @@ FIXED = ('SLIP_SECTIONS', 'RUPTURE_SET', 'CFM_RATE_LINKS', 'DOWN_THE_MIDDLE',
 # and run_nb.py may set them for tests (e.g. run_nb.py ... PLATE_RATE=True).
 RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE=False, MFD_MONOTONIC=False,
                SLIP_ALONG_RUPTURE='uniform',
-               MFD_GR_TAU='summary',
                MISFIT_SLIP='exact',                    # each slip-rate row by its fault's exact timeframe-corrected density
                MISFIT_PALEO='years',                   # each paleo site by its recurrence-interval PDF, in years (both out of the
                                                        # notebook since 2026-11-27, the user's choice; see REPORT, MISFIT settings
                MISFIT_MFD='linear')                    # with MFD_GR False, NZSHM22's bins scored as NZSHM22 does, a Gaussian in
                                                        # rate (the user, 2026-11-27; 'half' in the notebook before; 'log10' or
-                                                       # 'half' for tests); ignored with MFD_GR                   # how MFD_GR scores the MFD (the user, 2026-11-27: always 'summary', the
-                                                       # model's own b and N5, gibbs.py --mfd-summary; a number, the bins about a
-                                                       # drawn G-R curve within that tolerance, for tests; out of the notebook)
+                                                       # 'half' for tests); ignored with MFD_GR
+# MFD_GR_TAU retired from the workflow on 2026-11-30 (the user's request): MFD_GR True scores each bin by its own PDF
+# (reading 1, gibbs.py --mfd-misfit pdf), with nothing else to set. The model's own b and N5 (reading 2, gibbs.py
+# --mfd-summary, 2026-11-27) and the bins about a drawn G-R curve (gibbs.py --mfd-gr-tau, 2026-11-18) are set aside: their
+# code stays in gibbs.py, reachable from its command line only.
 OVERRIDABLE = FIXED + tuple(RETIRED) + ('MMIN', 'RUN_DIR', 'RUN_PLAN', 'JUNCTION_CUTS')   # MMIN: out of the notebook since 2026-11-26   # JUNCTION_CUTS (set aside 2026-11-26): run_nb.py only    # what run_nb.py may set through _OVERRIDES (RUN_DIR: its own folder;
                                                # SPLIT_MERGE, set here by run_nb.py from 2026-11-25, is a notebook setting since
                                                # 2026-11-26, the user's request); RUN_PLAN: a fixed
@@ -152,8 +153,6 @@ def run_name(g, d):
                + 's' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_NSCALE'])
                + ('m' + '-'.join(f'{x_:g}' for x_ in (MAGUNCERT if S['RECONSIDER_MAGUNCERT'] is True else S['RECONSIDER_MAGUNCERT']))
                   if S.get('RECONSIDER_MAGUNCERT') else '') if S['MFD_GR'] else '')
-            + (('_mfdsum' if S.get('MFD_GR_TAU') == 'summary' else f"_mfdtau{S['MFD_GR_TAU']:g}")
-               if S['MFD_GR'] and S.get('MFD_GR_TAU') is not None else '')
             + (f"_rw{S['REWEIGHT']}" if S.get('REWEIGHT') else '')
             + ('_neutral' if S.get('NEUTRAL_PRIOR') else '')   # NEUTRAL_PRIOR (2026-11-27)
             + (f"_platemax{S['SLIP_RATE_FACTOR']:g}all" if S['PLATE_RATE'] else '')   # every strip since 2026-11-24

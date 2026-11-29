@@ -89,10 +89,6 @@ def setup(g):
            "scaled as if every type had the same number of effective measurements, a third of them each; True before "
            "2026-11-27) or False (every type with its stated uncertainties); 'learned' and 'learned-equal' left the "
            "notebook on 2026-11-27 (gibbs.py --group-weights learned, learned-equal)")
-    tau = g['MFD_GR_TAU']                                 # out of the notebook since 2026-11-27: 'summary' (run_config)
-    _check(tau is None or tau == 'summary' or (num(tau) and tau > 0), 'MFD_GR_TAU', tau,
-           "'summary' (the model's own b and N5), a G-R tolerance above 0 in decades per sqrt(unit of magnitude), or None "
-           "for each bin by its own PDF (tests)")
     g['PLATE_LIMITS'] = f"{g['SLIP_RATE_FACTOR']:g}" if g['PLATE_RATE'] else None   # as gibbs.py --plate-rate takes it
     _check(num(g['RUN_MINUTES']) and g['RUN_MINUTES'] > 0, 'RUN_MINUTES', g['RUN_MINUTES'], 'give the run\'s length in minutes')
     from run_plan import TARGETS
@@ -160,8 +156,7 @@ def record_config(**more):
             slip_sections=g['SLIP_SECTIONS'], mfd_uncertainty=g['MFD_UNCERTAINTY'], down_the_middle=g['DOWN_THE_MIDDLE'],
             misfit=g['MISFIT'], misfit_slip=g['MISFIT_SLIP'], misfit_mfd=g['MISFIT_MFD'],
             mfd_gr=g['MFD_GR'] and g['MFD_GR_SPEC'], misfit_paleo=g['MISFIT_PALEO'], mfd_monotonic=g['MFD_MONOTONIC'],
-            mfd_gr_tau=g['MFD_GR_TAU'] if g['MFD_GR'] else None, slip_along=g['SLIP_ALONG_RUPTURE'],
-            mfd_gr_tau_per='unit' if g['MFD_GR'] and isinstance(g['MFD_GR_TAU'], (int, float)) else None,   # since 2026-11-26
+            mfd_gr_tau=None, slip_along=g['SLIP_ALONG_RUPTURE'],   # MFD_GR_TAU retired 2026-11-30: MFD_GR scores each bin by its PDF
             moment_constant=g.get('MOMENT_CONSTANT', 9.05),
             csep_region=g.get('CSEP_REGION', False),
             junction_cuts=g.get('JUNCTION_CUTS'), mmin=g.get('MMIN', 6.8),   # CSEP_REGION (2026-11-26); off for notebooks from before it
@@ -464,10 +459,6 @@ def _terms(gibbs=False):
         a += ['--mfd-monotonic']
     if gibbs and g['REWEIGHT']:                          # each data type's log likelihood weighted (the sampler only)
         a += ['--group-weights', 'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']]   # 'fixed': equal counts
-    if gibbs and g['MFD_GR'] and g['MFD_GR_TAU'] == 'summary':   # the model's own b and N5 (the sampler only: the starts'
-        a += ['--mfd-summary']                                   # polish scores each bin by its own PDF)
-    elif gibbs and g['MFD_GR'] and g['MFD_GR_TAU'] is not None:  # the bins jointly about each draw's G-R curve (tests)
-        a += ['--mfd-gr-tau', g['MFD_GR_TAU']]
     if g['PLATE_RATE']:
         a += ['--plate-rate', g['PLATE_LIMITS']]
     if g['SLIP_SUM']:
@@ -497,8 +488,6 @@ def starts_args():
     chains = g['RUN_PLAN']['chains'] if g['RUN_PLAN'] is not None else run_plan.CHAINS_PER_THREAD * g['THREADS']
     a = ['--problem', 'cru_clean.npz', '--chains', chains, '--seed', replicate_seed(1000),   # every chain a prior draw
          '--workers', g['THREADS'], '--out', 'starts.npy', '--floor', 10.0 ** g['FLOOR'], '--bins-block', g['BIN_BLOCK']]
-    if g['MFD_GR'] and g['MFD_GR_TAU'] not in (None, 'summary'):   # the prior draws on a G-R curve, as the sampler scores the bins
-        a += ['--mfd-gr-tau', g['MFD_GR_TAU']]
     if g.get('NEUTRAL_PRIOR'):                           # the starts drawn from the prior the run samples under
         a += ['--neutral-prior', 'neutral_prior.npz']
     fit = _terms()

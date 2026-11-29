@@ -1291,7 +1291,7 @@ def reference_list(specs, P):
 
 
 FIGURE_SETTINGS = (('MISFIT_SLIP', 'misfit_slip'), ('MISFIT_MFD', 'misfit_mfd'),
-                   ('MISFIT_PALEO', 'misfit_paleo'), ('MFD_MONOTONIC', 'mfd_monotonic'), ('MFD_GR', 'mfd_gr'), ('MFD_GR_TAU', 'mfd_gr_tau'), ('REWEIGHT', 'datatypes_equal'), ('NEUTRAL_PRIOR', 'neutral_prior'), ('SLIP_ALONG_RUPTURE', 'slip_along'),
+                   ('MISFIT_PALEO', 'misfit_paleo'), ('MFD_MONOTONIC', 'mfd_monotonic'), ('MFD_GR', 'mfd_gr'), ('REWEIGHT', 'datatypes_equal'), ('NEUTRAL_PRIOR', 'neutral_prior'), ('SLIP_ALONG_RUPTURE', 'slip_along'),
                    ('CFM_TIMEFRAME', 'cfm_timeframe'),
                    ('CFM_TEMPLATE_RHO', 'cfm_template_rho'),
                    ('SLIP_RATE_FACTOR', 'slip_rate_factor'),

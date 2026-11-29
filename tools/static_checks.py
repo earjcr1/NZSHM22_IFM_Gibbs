@@ -585,7 +585,7 @@ check("sh('model_audit.py', '.')" in NBALL and all(f'def {m}(' in open(f'{ROOT}/
       "magnitudes, b-values, where the rate sits, partners), reported and flagged, changing nothing")
 
 check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not re.search(r'^(DATATYPES_EQUAL|MFD_GR_TAU) = ', cells[0][1], re.M)
-      and "MFD_GR_TAU='summary'" in src['run_config.py'] and "fixed['REWEIGHT'] = 'fixed' if rw_ is True else False if rw_ is None else rw_" in src['run_config.py']
+      and "MFD_GR_TAU=" not in _RETIRED and "'MFD_GR_TAU'" not in src['cru_common.py'] and "fixed['REWEIGHT'] = 'fixed' if rw_ is True else False if rw_ is None else rw_" in src['run_config.py']
       and 'static __thread double SPT_W' in src['gibbs.py'] and 'void sp_weight(double w)' in src['gibbs.py']
       and '\ndef vc_build(' in src['gibbs.py'] and '\ndef vc_apply(' in src['gibbs.py'] and '\ndef vc_spec(' in src['gibbs.py']
       and '\ndef even_update(' in src['gibbs.py'] and "choices=['equal', 'learned', 'learned-equal', 'even']" in src['gibbs.py']
@@ -593,7 +593,8 @@ check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not 
       and "mode='learned-equal', Es=2.0, Ep=1.0)" in src['gibbs.py']
       and src['gibbs.py'].count('ok &= selftest_learned_log()') == 1 and "vc['LWb'] = np.asarray(T.lw['W'], float).copy()" in src['gibbs.py']
       and "ap.add_argument('--mfd-summary', action='store_true'" in src['gibbs.py'] and '\ndef mfd_summary(' in src['cru_common.py']
-      and '\ndef mfd_summary_bn(' in src['cru_common.py'] and "a += ['--mfd-summary']" in STEPS
+      and '\ndef mfd_summary_bn(' in src['cru_common.py'] and '--mfd-summary' not in STEPS and '--mfd-gr-tau' not in STEPS
+      and "MFD_GR_TAU" not in open(f'{ROOT}/tools/run_quick_checks.sh').read()
       and "_check(g['REWEIGHT'] in ('even', 'fixed', False)" in STEPS and "'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']" in STEPS
       and "ap.add_argument('--group-weights-nu'" in src['gibbs.py'] and "ap.add_argument('--group-weights-fix'" in src['gibbs.py']
       and "False if rw_ is None else rw_" in src['run_config.py']
@@ -605,11 +606,10 @@ check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not 
       "'learned' (per-chain variance components, 2026-11-26; since 2026-11-27 each weight's prior Gamma(2, 2), nu = 4, the user's choice: gibbs.py --group-weights-nu 4, Jeffreys' (0) the command line's default; run name _rwlearnednu4), 'learned-equal' (out of the notebook since 2026-11-27, gibbs.py only) (one shape, the "
       "groups' mean E, for every group: each pulls by K/2 ln of its misfit, selftest_learned's variant), 'even' (OpenSHA's "
       "even-fit rule over 75% of burn-in, 40 rounds, then frozen for every chain; RMS misfits sqrt(m/E) equalized, x2 a round, "
-      "x100 overall, the total sum E w conserved within the bounds; selftest_even), 'fixed', False; MFD_GR's MFD always scored "
-      "by the model's own b and N5 (MFD_GR_TAU out of the notebook, 'summary' in run_config; gibbs.py --mfd-summary: T0 and T1, "
-      "Aki's sufficient statistics, against their Gaussian under the catalogue's b, N5, N scaling through the partitioning, "
-      "cru_common.mfd_summary; two rows in the balance term's place; block_fit scores it; a number keeps the joint G-R term "
-      "for tests); run name _mfdsum, _rw<REWEIGHT>")
+      "x100 overall, the total sum E w conserved within the bounds; selftest_even), 'fixed', False; run name _rw<REWEIGHT>. "
+      "MFD_GR_TAU retired from the workflow (2026-11-30, the user's request: not in run_config, the steps, the figures' table "
+      "or run_quick_checks.sh): MFD_GR True scores each bin by its own PDF (reading 1); the model's own b and N5 (gibbs.py "
+      "--mfd-summary, cru_common.mfd_summary, reading 2) and the joint G-R term (--mfd-gr-tau) kept in gibbs.py's command line")
 
 check(re.findall(r'^NEUTRAL_PRIOR = (\S+)', cells[0][1], re.M) == ['False']
       and "sh('neutral_prior.py', '--problem', 'cru_clean.npz', '--out', 'neutral_prior.npz')" in STEPS
@@ -662,7 +662,7 @@ for s_ in MODEL_SETTINGS:
 check(not _gaps, f'the {len(MODEL_SETTINGS)} model settings are each defined, recorded, in FIGURE_SETTINGS, in RUN_NAME, in the '
       'summary PDF and documented (the configuration cell\'s comment, REPORT.md, CLAUDE.md)' + (': ' + '; '.join(_gaps) if _gaps else ''))
 _pin = re.search(r'PIN=\((.*?)\)\s+#', open(f'{ROOT}/tools/run_quick_checks.sh').read(), re.S).group(1)
-_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'MFD_GR_TAU', 'REWEIGHT', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'MMIN', 'SLIP_SUM',
+_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'REWEIGHT', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'MMIN', 'SLIP_SUM',
                             'DOWN_THE_MIDDLE', 'FLOOR', 'RUN_PLAN', 'TARGETS')
              if f'{s_}=' not in _pin]
 check(not _unpinned, 'run_quick_checks.sh pins every setting its reference values depend on'

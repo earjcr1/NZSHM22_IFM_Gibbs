@@ -4020,6 +4020,11 @@ def report(tr, burn, thin, names=None):
               f'the tolerance says), in the likelihood in place of the bins\' own PDFs; the curve\'s b {q_(bb)}, its level s m '
               f'(the N scaling times the magnitude-uncertainty factor) {q_(lv)}, its N(M>=5) s m N(b) {q_(tr["mfd_gr_n5"][:, nb:])} '
               'per year (the regional rate, through NZSHM22\'s partitioning)')
+    elif 'mfd_misfit' in tr and 'mfd_pdf_rows' in tr:   # --mfd-misfit pdf (MFD_GR): each bin by its own PDF
+        v = tr['mfd_misfit'][:, nb:]
+        print(f'MFD misfit (pdf, each bin by -2 ln of its own PDF in log rate from its minimum): {v.mean():.1f} on average '
+              f'(5-95% {np.quantile(v, .05):.1f}-{np.quantile(v, .95):.1f}), against {float(np.sum(tr["mfd_pdf_E"])):.1f} '
+              'expected if the bins were draws from their PDFs, in the likelihood in place of the bins\' Gaussian')
     elif 'mfd_misfit' in tr:                         # --mfd-misfit log10: in the likelihood in place of the bins' Gaussian
         v = tr['mfd_misfit'][:, nb:]
         print(f'MFD misfit (log10 part, sum (log10(total / R_j) / s_j)^2, s_j = log10(1 + sigma_j / R_j)): {v.mean():.1f} '
