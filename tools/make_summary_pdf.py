@@ -913,10 +913,10 @@ def main():
            '0); a fault partly outside, or linked to the region by a rupture, kept whole with all its ruptures, and the '
            'whole Alpine Fault'
            if eepr else 'every subsection and rupture of the rupture set, inside the CSEP region or not'],
-          ['TRACE_JUMP_MAX', 'None' if tjmax is None else f'{tjmax:g}',
+          ] + ([['TRACE_JUMP_MAX', f'{tjmax:g}',
            'every rupture with no jump between faults over ' + f'{tjmax:g}' + ' km trace to trace (NZSHM22 limits jumps to 15 km '
-           'in 3D, between the faults\u2019 surfaces); the others left out (written as 0)' if tjmax is not None else
-           'every rupture of the rupture set, whatever its jumps between faults (NZSHM22\u2019s limit: 15 km in 3D)'],
+           'in 3D, between the faults\u2019 surfaces); the others left out (written as 0) (a retired setting, set for this run)']]
+           if tjmax is not None else []) + [
           ['TURN_MAX', 'False' if turnmax is None else f'{turnmax:g}',
            f'every rupture turning more than {turnmax:g} degrees from one subsection\u2019s orientation to the next\u2019s, along '
            'the rupture, left out (written as 0); conjugate faults turn about 120, doubling back 180' if turnmax is not None else

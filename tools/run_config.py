@@ -62,6 +62,9 @@ FIXED = ('SLIP_SECTIONS', 'RUPTURE_SET', 'CFM_RATE_LINKS', 'DOWN_THE_MIDDLE',
 # and run_nb.py may set them for tests (e.g. run_nb.py ... PLATE_RATE=True).
 RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE=False, MFD_MONOTONIC=False,
                SLIP_ALONG_RUPTURE='uniform',
+               TRACE_JUMP_MAX=False,                   # out of the notebook and the docs since 2026-11-30 (the user's request):
+                                                       # off; preliminaries.py --trace-jump-max (rupture_jumps.py) kept, run_nb.py
+                                                       # TRACE_JUMP_MAX=15 for tests
                MISFIT_SLIP='exact',                    # each slip-rate row by its fault's exact timeframe-corrected density
                MISFIT_PALEO='years',                   # each paleo site by its recurrence-interval PDF, in years (both out of the
                                                        # notebook since 2026-11-27, the user's choice; see REPORT, MISFIT settings
