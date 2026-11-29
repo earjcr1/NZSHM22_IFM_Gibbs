@@ -167,7 +167,8 @@ def main():
     jmin = float(cfg.get('mmin') or 6.8)              # MMIN (2026-11-26): the smallest magnitude kept
     smrg = int(cfg.get('split_merge') or 0)          # SPLIT_MERGE (a notebook setting since 2026-11-26): split/merge moves
     eepr = bool(cfg.get('csep_region'))              # CSEP_REGION (2026-11-26): what lies entirely outside the region left out
-    tjmax = cfg.get('trace_jump_max')                # TRACE_JUMP_MAX (2026-11-26): km trace to trace, or None
+    tjmax = cfg.get('trace_jump_max') or None        # TRACE_JUMP_MAX (2026-11-26): km trace to trace, or None (False: off)
+    turnmax = cfg.get('turn_max') or None             # TURN_MAX (2026-11-30): degrees, or None
     mfdgr = cfg.get('mfd_gr') or None                  # MFD_GR (2026-11-17): each bin's target PDF from (b, N) pairs
     if mfdgr:
         _g = str(mfdgr).split(',')
@@ -916,6 +917,10 @@ def main():
            'every rupture with no jump between faults over ' + f'{tjmax:g}' + ' km trace to trace (NZSHM22 limits jumps to 15 km '
            'in 3D, between the faults\u2019 surfaces); the others left out (written as 0)' if tjmax is not None else
            'every rupture of the rupture set, whatever its jumps between faults (NZSHM22\u2019s limit: 15 km in 3D)'],
+          ['TURN_MAX', 'False' if turnmax is None else f'{turnmax:g}',
+           f'every rupture turning more than {turnmax:g} degrees from one subsection\u2019s orientation to the next\u2019s, along '
+           'the rupture, left out (written as 0); conjugate faults turn about 120, doubling back 180' if turnmax is not None else
+           'every rupture of the rupture set, however it turns from fault to fault'],
           ['MMIN', f'{jmin:g}', f'the smallest magnitude kept: every rupture binned below it (or below its sections\u2019 '
            f'minimum magnitude, at least this) left out in cleaning' + (' (NZSHM22\u2019s 6.8)' if jmin == 6.8 else '')],
           ['JUNCTION_CUTS', f'{jcut:g}' if jcut else 'None',

@@ -93,6 +93,8 @@ def load_problem(path):
                 csep_region=bool(z['csep_region']) if 'csep_region' in z.files else False,   # CSEP_REGION (2026-11-26)
                 trace_jump_max=(float(z['trace_jump_max']) if 'trace_jump_max' in z.files and np.isfinite(float(z['trace_jump_max']))
                                 else None),                     # TRACE_JUMP_MAX (2026-11-26): km, or None (no limit)
+                turn_max=(float(z['turn_max']) if 'turn_max' in z.files and np.isfinite(float(z['turn_max']))
+                          else None),                           # TURN_MAX (2026-11-30): degrees, or None (no limit)
                 junction_alpha=float(z['junction_alpha']) if 'junction_alpha' in z.files else None,   # JUNCTION_CUTS (2026-11-26):
                 junction_base=int(z['junction_base']) if 'junction_base' in z.files else None,        # alpha, the original count
                 mmin=float(z['mmin']) if 'mmin' in z.files else 6.8,     # MMIN (2026-11-26): the smallest magnitude kept

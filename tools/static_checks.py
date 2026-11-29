@@ -543,16 +543,29 @@ check(re.findall(r'^CSEP_REGION = (\S+)', cells[0][1], re.M) == ['True'] and "'-
       "outside or linked to the region, and the Alpine Fault, kept whole (csep_region.py); recorded in the problem; run name _csep when on; in the summary's settings "
       "table (not the figures'); documented in REPORT.md and CLAUDE.md; run_quick_checks.sh pins it off")
 
-check(re.findall(r'^TRACE_JUMP_MAX = (\S+)', cells[0][1], re.M) == ['15'] and "'--trace-jump-max'" in STEPS
+check(re.findall(r'^TRACE_JUMP_MAX = (\S+)', cells[0][1], re.M) == ['False'] and "'--trace-jump-max'" in STEPS
       and "trace_jump_max=g.get('TRACE_JUMP_MAX')" in STEPS and '_jump{' in src['run_config.py']
       and '\ndef max_jumps(' in open(f'{ROOT}/tools/rupture_jumps.py').read() and 'args.trace_jump_max' in src['preliminaries.py']
       and "trace_jump_max=(float(z['trace_jump_max'])" in src['cru_common.py']
       and "'TRACE_JUMP_MAX'" in open(f'{ROOT}/tools/make_summary_pdf.py').read() and 'TRACE_JUMP_MAX=None' in open(f'{ROOT}/tools/run_quick_checks.sh').read()
       and 'TRACE_JUMP_MAX' in open(f'{DROOT}/docs/REPORT.md').read() and 'TRACE_JUMP_MAX' in open(f'{DROOT}/docs/CLAUDE.md').read(),
-      "notebook TRACE_JUMP_MAX = 15 (2026-11-26, the user's knob; on main and 15 since 2026-11-30, the user's choice): with a number, cleaning leaves out every rupture with a "
+      "notebook TRACE_JUMP_MAX = False (2026-11-26, the user's knob; on main since 2026-11-30, briefly 15 that day, then off by default): with a number, cleaning leaves out every rupture with a "
       "jump between faults over that many km trace to trace (rupture_jumps.py: where the section list changes parent fault, "
       "the smallest trace distance between the two clusters' subsections; NZSHM22's 15 km is in 3D); recorded in the problem; "
       "run name _jump<km> when set; in the summary's settings table; documented in REPORT.md and CLAUDE.md; run_quick_checks.sh pins it off")
+
+check(re.findall(r'^TURN_MAX = (\S+)', cells[0][1], re.M) == ['150'] and "'--turn-max'" in STEPS
+      and "turn_max=g.get('TURN_MAX') or None" in STEPS and '_turn{' in src['run_config.py']
+      and '\ndef max_turns(' in open(f'{ROOT}/tools/rupture_turns.py').read() and 'args.turn_max' in src['preliminaries.py']
+      and "turn_max=(float(z['turn_max'])" in src['cru_common.py'] and "'TURN_MAX'" in open(f'{ROOT}/tools/make_summary_pdf.py').read()
+      and 'TURN_MAX=False' in open(f'{ROOT}/tools/run_quick_checks.sh').read() and "p.get('turn_max')" in STEPS
+      and 'JUMP_MIN_KM' not in open(f'{ROOT}/tools/rupture_turns.py').read()
+      and 'TURN_MAX' in open(f'{DROOT}/docs/REPORT.md').read() and 'TURN_MAX' in open(f'{DROOT}/docs/CLAUDE.md').read(),
+      "notebook TURN_MAX = 150 (2026-11-30, the user's filter): cleaning leaves out every rupture turning more than that many "
+      "degrees from one subsection's orientation to the next along it (rupture_turns.py: each subsection's direction from its own "
+      "fault's run of subsections, not the traces' digitizing order; the jump's own azimuth not tested, the user's choice); "
+      "recorded in the problem and the config; part of the cleaned settings compared before reuse; run name _turn<deg>; in the "
+      "summary's settings table; run_quick_checks.sh pins it off")
 
 check(not re.search(r'^JUNCTION_CUTS = ', cells[0][1], re.M) and "'JUNCTION_CUTS')" in src['run_config.py'] and not re.search(r'^MMIN = ', cells[0][1], re.M) and "g.get('MMIN', 6.8)" in STEPS
       and "'--min-mag'" in STEPS and 'args.min_mag' in src['preliminaries.py'] and '_mmin' in src['run_config.py'] and "'MMIN'" in open(f'{ROOT}/tools/make_summary_pdf.py').read()

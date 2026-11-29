@@ -161,7 +161,8 @@ def run_name(g, d):
             + (f"_splitmerge{d['SPLIT_MERGE']}" if d.get('SPLIT_MERGE') else '')
             + (f"_mc{S['MOMENT_CONSTANT']:g}" if S.get('MOMENT_CONSTANT', 9.05) != 9.05 else '')
             + ('_csep' if S.get('CSEP_REGION') else '')
-            + (f"_jump{S['TRACE_JUMP_MAX']:g}" if S.get('TRACE_JUMP_MAX') is not None else '')   # TRACE_JUMP_MAX (2026-11-26)
+            + (f"_jump{S['TRACE_JUMP_MAX']:g}" if S.get('TRACE_JUMP_MAX') else '')   # TRACE_JUMP_MAX (2026-11-26)
+            + (f"_turn{S['TURN_MAX']:g}" if S.get('TURN_MAX') else '')               # TURN_MAX (2026-11-30)
             + (f"_cuts{S['JUNCTION_CUTS']:g}" if S.get('JUNCTION_CUTS') else '')   # JUNCTION_CUTS (2026-11-26)
             + (f"_mmin{S['MMIN']:g}" if S.get('MMIN', 6.8) != 6.8 else '')       # MMIN (2026-11-26)     # CSEP_REGION (2026-11-26): on by default, named when on
             + ('_mfdgrb' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_B']) + 'N' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_N5'])

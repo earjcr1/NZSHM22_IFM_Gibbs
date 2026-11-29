@@ -459,6 +459,10 @@ def main():
                     help='leave out every rupture with a jump between faults over KM km trace to trace (TRACE_JUMP_MAX, '
                     'rupture_jumps.py; NZSHM22 limits jumps to 15 km in 3D, so faults dipping toward each other link with '
                     'traces further apart); written as 0; needs --from-rupture-set')
+    ap.add_argument('--turn-max', type=float, default=None, metavar='DEG',
+                    help='leave out every rupture that turns more than DEG degrees from one subsection\'s orientation to the '
+                    'next\'s, along the rupture (TURN_MAX, rupture_turns.py; 150: halfway between conjugate faults\' 120 and '
+                    'doubling back); written as 0; needs --from-rupture-set')
     ap.add_argument('--keep-empty-rows', action='store_true',
                     help='keep all-zero rows (same posterior; N and a constant chi^2 change)')
     args = ap.parse_args()
@@ -618,6 +622,8 @@ def main():
         say('   left out: ' + (', '.join(f'{a_} {b_}' for a_, b_ in o_e['parents']) or 'none'))
         say(f'   kept though entirely outside, for their ruptures into the region: {len(o_e["linked"])} faults; partly '
             f'outside: {len(o_e["partly"])}')
+    drop_c_pre = np.asarray(drop_c, int)                 # the columns left out before the rupture filters (CSEP_REGION)
+    new_f = np.zeros(0, int)                             # the columns the rupture filters (jumps, turns) leave out besides
     if args.trace_jump_max is not None:                 # TRACE_JUMP_MAX (2026-11-26): jumps over it, trace to trace
         if not args.from_rupture_set:
             raise SystemExit('--trace-jump-max needs --from-rupture-set (the subsections\' traces and the ruptures\' sections)')
@@ -634,18 +640,36 @@ def main():
         new_j = np.setdiff1d(np.flatnonzero(bad_j), np.asarray(drop_c, int))
         if len(drop_c):
             say(f'   {int(bad_j.sum()) - len(new_j):,} of them already left out with the CSEP region')
-        drop_c0_j = np.asarray(drop_c, int)              # the columns left out before the filter (CSEP_REGION)
+        new_f = np.union1d(new_f, new_j)
         drop_c = np.union1d(np.asarray(drop_c, int), np.flatnonzero(bad_j))
+    if args.turn_max is not None:                       # TURN_MAX (2026-11-30): turns over it, fault orientation to orientation
+        if not args.from_rupture_set:
+            raise SystemExit('--turn-max needs --from-rupture-set (the subsections\' traces and the ruptures\' sections)')
+        from rupture_turns import max_turns, report as turn_report
+        t_t = time.time()
+        mt_t = max_turns(args.from_rupture_set)
+        if len(mt_t[0]) != A.shape[1]:
+            raise SystemExit(f'--turn-max: the inputs have {A.shape[1]} ruptures and the rupture set {len(mt_t[0])}')
+        pm_t = os.path.join(args.from_rupture_set, 'properties.csv')
+        say(f'== turns along the ruptures (--turn-max {args.turn_max:g}, rupture_turns.py; {time.time() - t_t:.0f}s): every rupture '
+            f'turning more than {args.turn_max:g} degrees from one subsection\'s orientation to the next\'s left out (written as 0)')
+        bad_t = turn_report(args.from_rupture_set, args.turn_max, say=say, turns=mt_t,
+                            mags=np.loadtxt(pm_t, delimiter=',', skiprows=1)[:, 1] if os.path.exists(pm_t) else None)
+        new_t = np.setdiff1d(np.flatnonzero(bad_t), np.asarray(drop_c, int))
+        if len(drop_c):
+            say(f'   {int(bad_t.sum()) - len(new_t):,} of them already left out (the CSEP region, or a jump over the limit)')
+        new_f = np.union1d(new_f, new_t)
+        drop_c = np.union1d(np.asarray(drop_c, int), np.flatnonzero(bad_t))
     G, d, keep_r, keep_c, info = clean(A, d_raw, args.huge, not args.keep_empty_rows, not args.keep_soft_penalties,
                                        drop_r, drop_c)
-    if args.trace_jump_max is not None and len(info['emptied']):   # TRACE_JUMP_MAX: rows whose every rupture is gone
+    if len(new_f) and len(info['emptied']):              # TRACE_JUMP_MAX, TURN_MAX: rows whose every rupture is gone
         lost_j = info['emptied'][d_raw[info['emptied']] != 0]
-        # only the rows the filter empties: ruptures that would otherwise survive cleaning (not penalised, not forced to
-        # zero, not outside the CSEP region), every one of them over the limit (2026-11-30: rows whose ruptures were
+        # only the rows the filters empty: ruptures that would otherwise survive cleaning (not penalised, not forced to
+        # zero, not outside the CSEP region), every one of them left out by a filter (2026-11-30: rows whose ruptures were
         # all below the smallest magnitude anyway were counted too, 27 rows on 12 faults at 630k against the filter's 14 on 6)
         A_j = sp.csr_matrix(A)
-        gone_ = np.union1d(np.union1d(info['pen_c'], info.get('soft_c', np.zeros(0, int))), drop_c0_j)
-        new_set = set(new_j.tolist())
+        gone_ = np.union1d(np.union1d(info['pen_c'], info.get('soft_c', np.zeros(0, int))), drop_c_pre)
+        new_set = set(new_f.tolist())
         def _lost_by_filter(r_):
             surv = np.setdiff1d(A_j.indices[A_j.indptr[r_]:A_j.indptr[r_ + 1]], gone_)
             return len(surv) > 0 and all(c_ in new_set for c_ in surv.tolist())
@@ -977,6 +1001,7 @@ def main():
                  slip_along='tapered' if W_taper is not None else None,
                  moment_constant=args.moment_constant, csep_region=True if args.csep_region else None,
                  trace_jump_max=np.nan if args.trace_jump_max is None else args.trace_jump_max,
+                 turn_max=np.nan if args.turn_max is None else args.turn_max,
                  junction_alpha=jc_rec['alpha'] if jc_rec else None, junction_base=jc_rec['base_ruptures'] if jc_rec else None,
                  mmin=args.min_mag, bins_lowest=bins_lowest)
     say(f'   saved cleaned problem -> {args.out}   ({time.time() - t0:.1f}s)')
