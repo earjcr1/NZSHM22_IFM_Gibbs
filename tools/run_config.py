@@ -77,6 +77,17 @@ OVERRIDABLE = FIXED + tuple(RETIRED) + ('MMIN', 'RUN_DIR', 'RUN_PLAN', 'JUNCTION
                                                # 2026-11-26, the user's request); RUN_PLAN: a fixed
                                                # plan, dict(chains, sweeps, burn, thin, replicates), in place of RUN_MINUTES's, for tests)
 PLAN_KEYS = ('chains', 'sweeps', 'burn', 'thin', 'replicates')
+# REWEIGHT (2026-11-30, the user's names): None (each data type at its stated uncertainties), 'equal-count' (each type's
+# weight from its effective measurements, a third each; gibbs.py --group-weights equal), 'even-RMS' (OpenSHA's even fit on
+# the RMS misfit; --group-weights even), 'even-MAD' (the even fit on the mean absolute deviation per measurement;
+# --group-weights even-mad). An older notebook's values are read as these (REWEIGHT_ALIASES); the run's config keeps the
+# old key and values (datatypes_equal: False, 'fixed', 'even', 'even-mad', REWEIGHT_CONFIG) for older runs' readers, and
+# the new name under 'reweight'.
+REWEIGHT_CHOICES = (None, 'equal-count', 'even-RMS', 'even-MAD')
+REWEIGHT_ALIASES = {False: None, True: 'even-RMS', 'even': 'even-RMS', 'fixed': 'equal-count', 'None': None}
+REWEIGHT_GIBBS = {'equal-count': 'equal', 'even-RMS': 'even', 'even-MAD': 'even-mad'}
+REWEIGHT_CONFIG = {None: False, 'equal-count': 'fixed', 'even-RMS': 'even', 'even-MAD': 'even-mad'}
+REWEIGHT_TAG = {'equal-count': 'equalcount', 'even-RMS': 'even', 'even-MAD': 'evenmad'}   # run names: _rweven as before
 
 
 def derived_settings(g):
@@ -103,15 +114,12 @@ def derived_settings(g):
     fixed['DISPERSED_STARTS'] = DISPERSED_STARTS
     fixed.update({k: ov.get(k, g.get(k, v)) for k, v in RETIRED.items()})   # retired from the notebook (2026-11-27)
     fixed['MMIN'] = ov.get('MMIN', g.get('MMIN', 6.8))
-    if 'REWEIGHT' in g:                                  # REWEIGHT True/False since 2026-11-30 (the user's choice): True (or
-        rw_ = g['REWEIGHT']                              # 'even') OpenSHA's even-fit reweighting, False (or None) none
-        if rw_ == 'fixed':
-            raise ValueError("REWEIGHT = 'fixed' left the notebook on 2026-11-30 (gibbs.py --group-weights equal from the "
-                             "command line); use True (the even-fit reweighting) or False")
-        fixed['REWEIGHT'] = 'even' if rw_ is True or rw_ == 'even' else False if rw_ is None or rw_ is False else rw_
+    if 'REWEIGHT' in g:                                  # REWEIGHT (names since 2026-11-30, the user's): None, 'equal-count',
+        rw_ = g['REWEIGHT']                              # 'even-RMS', 'even-MAD'; an older notebook's values read as them
+        fixed['REWEIGHT'] = REWEIGHT_ALIASES.get(rw_, rw_) if rw_ is None or isinstance(rw_, (bool, str)) else rw_
     else:                                                # an older notebook's DATATYPES_EQUAL (before 2026-11-27): True its
-        rw_ = g.get('DATATYPES_EQUAL', False)            # equal counts ('fixed'), None read as False
-        fixed['REWEIGHT'] = 'fixed' if rw_ is True else False if rw_ is None else rw_
+        rw_ = g.get('DATATYPES_EQUAL', False)            # equal counts, False or None none
+        fixed['REWEIGHT'] = 'equal-count' if rw_ is True else None if rw_ is None or rw_ is False else rw_
     fixed['NEUTRAL_PRIOR'] = g.get('NEUTRAL_PRIOR', False)   # NEUTRAL_PRIOR (2026-11-27): off for notebooks from before it   # out of the notebook since 2026-11-26; run_nb.py MMIN= for tests
     fixed.update({k: v for k, v in ov.items() if k in FIXED})
     fixed['SPLIT_MERGE'] = g.get('SPLIT_MERGE', 0)
@@ -159,7 +167,7 @@ def run_name(g, d):
                + 's' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_NSCALE'])
                + ('m' + '-'.join(f'{x_:g}' for x_ in (MAGUNCERT if S['RECONSIDER_MAGUNCERT'] is True else S['RECONSIDER_MAGUNCERT']))
                   if S.get('RECONSIDER_MAGUNCERT') else '') if S['MFD_GR'] else '')
-            + (f"_rw{S['REWEIGHT']}" if S.get('REWEIGHT') else '')
+            + (f"_rw{REWEIGHT_TAG.get(S['REWEIGHT'], S['REWEIGHT'])}" if S.get('REWEIGHT') else '')
             + ('_neutral' if S.get('NEUTRAL_PRIOR') else '')   # NEUTRAL_PRIOR (2026-11-27)
             + (f"_platemax{S['SLIP_RATE_FACTOR']:g}all" if S['PLATE_RATE'] else '')   # every strip since 2026-11-24
             + ('_cfm' + ('tf' if S['CFM_TIMEFRAME'] else '')

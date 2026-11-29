@@ -2323,7 +2323,8 @@ VC_GROUPS = ('slip', 'mfd', 'paleo')
 
 
 EVEN_MAX_STEP, EVEN_MAX_TOTAL, EVEN_ADAPT_SHARE, EVEN_ROUNDS = 2.0, 100.0, 0.75, 40
-LEARNED_MODES = ('learned', 'learned-equal', 'even')   # --group-weights modes with weights set in the run (T.vc)
+LEARNED_MODES = ('learned', 'learned-equal', 'even', 'even-mad')   # --group-weights modes with weights set in the run (T.vc)
+EVEN_MODES = ('even', 'even-mad')                     # the even-fit rule on the RMS misfit, or on the mean absolute deviation
 
 
 def gamma_trunc(g, a, r, lo, hi):
@@ -2345,7 +2346,7 @@ def gamma_trunc(g, a, r, lo, hi):
     return np.clip(w, lo, hi)
 
 
-def even_update(ev, gm, E, rec, n_burn):
+def even_update(ev, gm, E, rec, n_burn, stat='rms'):
     """REWEIGHT 'even' (2026-11-27, the user's choice; OpenSHA's ReweightEvenFitSimulatedAnnealing, as NZSHM22 ran it):
     the data groups' weights adjusted during burn-in so that every group fits about equally well, then frozen, the same for
     every chain (so the chains share one posterior, the likelihood with those weights). Each group's fit is its RMS misfit,
@@ -2354,14 +2355,18 @@ def even_update(ev, gm, E, rec, n_burn):
     round, as OpenSHA does with its square root (USE_SQRT_FOR_TARGET_RATIOS): w_g <- w_g sqrt(q_g / mean_g q), each
     round's factor within [1/EVEN_MAX_STEP, EVEN_MAX_STEP], each weight within [1/EVEN_MAX_TOTAL, EVEN_MAX_TOTAL] of its
     start, 1, and the total weight sum_g E_g w_g conserved. Rounds of n_burn x EVEN_ADAPT_SHARE / EVEN_ROUNDS recorded
-    draws over the first EVEN_ADAPT_SHARE of burn-in; the rest of burn-in runs at the final weights. Returns the weights."""
+    draws over the first EVEN_ADAPT_SHARE of burn-in; the rest of burn-in runs at the final weights. Returns the weights.
+    stat 'mad' (REWEIGHT 'even-MAD', 2026-11-30, the user's choice): gm is each group's fit already as a ratio, its mean
+    absolute deviation over its expected value (mad_stat), used as q in place of the RMS misfit; the rule is otherwise
+    the same."""
     stop = int(EVEN_ADAPT_SHARE * n_burn)
     if rec >= stop:
         return ev['w']
-    ev['acc'] += np.mean(gm, 0) / E
+    ev['acc'] += np.mean(gm, 0) / E if stat == 'rms' else np.mean(gm, 0)
     ev['cnt'] += 1
     if ev['cnt'] >= max(1, stop // EVEN_ROUNDS) or rec == stop - 1:
-        q = np.sqrt(np.maximum(ev['acc'] / ev['cnt'], 1e-300))
+        q = (np.sqrt(np.maximum(ev['acc'] / ev['cnt'], 1e-300)) if stat == 'rms'
+             else np.maximum(ev['acc'] / ev['cnt'], 1e-300))
         f = np.clip(np.sqrt(q / q.mean()), 1.0 / EVEN_MAX_STEP, EVEN_MAX_STEP)
         w = ev['w'] * f
         lo_, hi_ = 1.0 / EVEN_MAX_TOTAL, EVEN_MAX_TOTAL
@@ -2393,7 +2398,8 @@ def vc_build(T, K):
     mode = str(sp_.get('mode', 'learned'))               # 'learned', 'learned-equal' (one shape for every group) or 'even'
     vc = dict(names=names, gi=gi, E=E_, w=np.ones((K, len(names))), mode=mode,
               shape=np.full(len(names), E_.mean()) if mode == 'learned-equal' else E_.copy(),   # each Gamma's 2 x shape
-              even=dict(acc=np.zeros(len(names)), cnt=0, w=np.ones(len(names)), rounds=0) if mode == 'even' else None,
+              even=dict(acc=np.zeros(len(names)), cnt=0, w=np.ones(len(names)), rounds=0) if mode in EVEN_MODES else None,
+              mad=sp_.get('mad'),                              # REWEIGHT 'even-MAD': each group's measurements (mad_spec)
               wlim=sp_.get('wlim', (1.0 / EVEN_MAX_TOTAL, EVEN_MAX_TOTAL) if mode == 'learned-equal' else None),
               rows=[np.asarray(sp_['rows'][g_], np.int64) for g_ in names],
               a0=float(sp_.get('a0', 0.0)), b0=float(sp_.get('b0', 0.0)))   # the weights' Gamma prior (0, 0: Jeffreys')
@@ -3731,9 +3737,14 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
         R = T.residual(X)                                    # exact recompute: no drift
         Rd = R if nd == T.N else R[:, :nd]                   # the data rows (after them, the balance term's)
         y = Rd + T.d[:nd]
+        mad_ = getattr(T, 'vc', None) is not None and T.vc.get('mad') is not None   # REWEIGHT 'even-MAD': each site's
+        sites_ = {}                                                                   # and bin's curve misfit too
         if PMr is not None:                                  # --paleo-misfit: its misfit, and the paleo rows unscaled, so
             pr_ = PMr['rows']                                # that chi2 and the predictions are as without it
             tr['paleo_mode'] = np.array(PMr['mode'])
+            if mad_:
+                sites_['paleo'] = 2.0 * _pm_f_np(PMr, np.tile(np.arange(len(pr_)), (K, 1)), np.log(np.maximum(y[:, pr_], 1e-300))) \
+                    / b_p / float(PMr.get('w', 1.0))
             tr.setdefault('paleo_misfit', np.zeros((K, n_rec)))[:, rec] = 2.0 * np.sum(   # the curve's whole misfit (the
                 _pm_f_np(PMr, np.tile(np.arange(len(pr_)), (K, 1)), np.log(np.maximum(y[:, pr_], 1e-300))), 1) / b_p   # tables carry b)
             tr['paleo_misfit'][:, rec] /= float(PMr.get('w', 1.0))   # and DATATYPES_EQUAL' w: recorded unweighted
@@ -3756,6 +3767,9 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
             Rd = y - Dd
         elif MFr is not None and MFr.get('pdf'):             # MFD_GR: each bin's curve misfit, -2 ln of its PDF from its minimum
             mr_ = MFr['rows']
+            if mad_:
+                sites_['mfd'] = 2.0 * _pm_f_np(T.lw['PM'], np.tile(MFr['idx'], (K, 1)), np.log(np.maximum(y[:, mr_], 1e-300))) \
+                    / float(MFr.get('w', 1.0))
             tr.setdefault('mfd_misfit', np.zeros((K, n_rec)))[:, rec] = 2.0 * np.sum(
                 _pm_f_np(T.lw['PM'], np.tile(MFr['idx'], (K, 1)), np.log(np.maximum(y[:, mr_], 1e-300))), 1) / float(MFr.get('w', 1.0))
             y = y.copy()
@@ -3828,6 +3842,10 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
                 gm_[:, vc_['gi']['slip']] += tr['slip_sum'][:, rec]
             if vc_['mode'] == 'even':                        # REWEIGHT 'even': OpenSHA's even-fit rule, one set for every chain
                 wd_ = np.tile(even_update(vc_['even'], gm_, vc_['E'], rec, n_burn), (K, 1))
+            elif vc_['mode'] == 'even-mad':                  # REWEIGHT 'even-MAD': the same rule on each group's mean absolute
+                qm_ = mad_stat(vc_['mad'], C_, T.sigma ** 2, sites_)   # deviation over its expected value
+                tr.setdefault('group_mad', np.zeros((K, n_rec, len(vc_['names']))))[:, rec] = qm_
+                wd_ = np.tile(even_update(vc_['even'], qm_, vc_['E'], rec, n_burn, stat='mad'), (K, 1))
             elif vc_.get('wlim') is not None:                # 'learned-equal': the groups' mean E, the prior truncated
                 wd_ = gamma_trunc(g, vc_['a0'] + vc_['shape'][None, :] / 2.0, vc_['b0'] + gm_ / 2.0, *vc_['wlim'])
             else:                                            # 'learned': shape E_g / 2
@@ -4039,7 +4057,11 @@ def report(tr, burn, thin, names=None):
                           f'uncertainties x {1 / np.sqrt(w_.mean()):.2f}; misfit {gm_[:, :, q_].mean():.1f} against '
                           f'{float(tr["group_expect"][q_]):.1f} expected)')
         md_ = str(tr.get('group_mode', 'learned'))
+        if 'group_mad' in tr:                        # REWEIGHT 'even-MAD': each group's mean |z| over its expected value
+            gq_ = tr['group_mad'][:, nb:]
+            parts_ = [p_ + f' (mean |z| ratio {gq_[:, :, q_].mean():.3f})' for q_, p_ in enumerate(parts_)]
         print(('group weights after burn-in (REWEIGHT even, frozen at the end of its rounds): ' if md_ == 'even' else
+               'group weights after burn-in (REWEIGHT even-MAD, frozen at the end of its rounds): ' if md_ == 'even-mad' else
                f'learned group weights (REWEIGHT {md_}): ') + '; '.join(parts_))
         if 'mfd_gr_tau' in tr and 'mfd' in list(tr['group_names']):
             w_ = gw_[:, :, list(tr['group_names']).index('mfd')]
@@ -5654,14 +5676,15 @@ def selftest_even():
     be that, scaled so that sum E_g w_g = sum E_g, every RMS misfit equal; each round's factor within x2; nothing changing
     after the adaptation stops; and a group out of reach (r 1e5) held at the x100 bound."""
     ok = True
-    for r, E in ((np.array([4.0, 0.5, 1.0]), np.array([439.0, 18.0, 87.0])),
-                 (np.array([1e5, 1.0, 1.0]), np.array([10.0, 10.0, 10.0]))):
+    for r, E, stat in ((np.array([4.0, 0.5, 1.0]), np.array([439.0, 18.0, 87.0]), 'rms'),
+                       (np.array([1e5, 1.0, 1.0]), np.array([10.0, 10.0, 10.0]), 'rms'),
+                       (np.array([4.0, 0.5, 1.0]), np.array([439.0, 18.0, 87.0]), 'mad')):   # 'even-MAD': q = sqrt(r / w)
         ev = dict(acc=np.zeros(3), cnt=0, w=np.ones(3), rounds=0)
         n_burn, prev, step_ok = 4000, np.ones(3), True
         for rec in range(n_burn + 50):
             w = ev['w'].copy()
-            gm = (E * r / w)[None, :].repeat(2, 0)
-            w_new = even_update(ev, gm, E, rec, n_burn)
+            gm = ((E * r / w) if stat == 'rms' else np.sqrt(r / w))[None, :].repeat(2, 0)
+            w_new = even_update(ev, gm, E, rec, n_burn, stat=stat)
             if not np.allclose(w_new, prev):
                 step_ok &= bool(np.all(w_new / prev <= EVEN_MAX_STEP * (1 + 1e-9) * EVEN_MAX_STEP)
                                 and np.all(w_new / prev >= 1 / (EVEN_MAX_STEP ** 2 * (1 + 1e-9))))
@@ -5679,10 +5702,65 @@ def selftest_even():
             lo_ = 1.0 / EVEN_MAX_TOTAL               # the others at their floor, the first taking the rest of the total
             good = np.allclose(ev['w'][1:], lo_) and abs(ev['w'][0] - (E.sum() - E[1:].sum() * lo_) / E[0]) < 1e-9
             what = f'weights {np.round(ev["w"], 4)} (the others at the 1/{EVEN_MAX_TOTAL:g} bound)'
-        print(f'   even reweighting, {ev["rounds"]} rounds: {what}; total conserved: {"yes" if cons else "NO"}; frozen after '
+        print(f'   even reweighting ({stat.upper()}), {ev["rounds"]} rounds: {what}; total conserved: {"yes" if cons else "NO"}; frozen after '
               f'the rounds: {"yes" if frozen else "NO"}; steps bounded: {"yes" if step_ok else "NO"}')
         ok &= bool(good and cons and frozen and step_ok)
     print('SELFTEST (even reweighting) ' + ('PASSED' if ok else 'FAILED'))
+    return ok
+
+
+def selftest_mad(n=40000, seed=53):
+    """REWEIGHT 'even-MAD' (mad_spec, mad_stat): data drawn with their stated uncertainties must give every group's q
+    near 1, whatever its kind of measurement: a slip section of three split-normal rows (each 1/3, one shared error), a
+    section of two rows sharing an exact, skewed density (kappa 0.3 and 0.7, one shared value of the rate), a lone
+    Gaussian row, two Gaussian MFD bins, two paleo sites' curves ('years'); and Gaussian residuals twice their sds q near 2.
+    Monte Carlo over n draws, against 4 standard errors."""
+    from types import SimpleNamespace
+    from paleo_misfit import fit_site, quantile_u, site_misfit, site_moments
+    from scipy.stats import lognorm
+    g_ = np.random.default_rng(seed)
+    yg = np.linspace(0.05, 12.0, 4001)                    # a skewed density on a grid, as cleaning tabulates one: g = -2 ln p - min
+    pdf = lognorm.pdf(yg, 0.45, scale=3.0)
+    gt = -2.0 * np.log(pdf)
+    gt -= gt.min()
+    pp = np.exp(-0.5 * gt)
+    pp /= pp.sum()
+    Eg = float(pp @ gt)
+    kap = np.array([0.3, 0.7])
+    P = dict(section=np.array([0, 0, 0, 1, 1, -1, -1, -1, -1, -1]), slip_sections='auto', template_scale=np.ones(10),
+             slip_pdf_key=np.array([-1, -1, -1, 0, 0, -1, -1, -1, -1, -1]), slip_pdf_off=np.array([0, len(gt)]),
+             slip_pdf_g=gt, slip_pdf_E=np.array([Eg]))
+    tab = dict(E=kap * Eg)                                # the two tabulated rows' tables (row 3: table 0, row 4: table 1)
+    L2 = np.array([1.0, 1.0, 1.0, -1.0, -2.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+    ths = [fit_site(0.002, np.array([0.0008, 0.0013, 0.0035, 0.0062]), 'years')[0],
+           fit_site(0.0005, np.array([0.0002, 0.00035, 0.0008, 0.0011]), 'years')[0]]
+    bests = [0.002, 0.0005]
+    PM = dict(th=np.array(ths), best=np.array(bests), E=np.array([site_moments(t_, b_, 'years')[0] for t_, b_ in zip(ths, bests)]))
+    T = SimpleNamespace(n_data=10, slip_sum=None, msum=None, mstep=None, split=dict(L2=L2, tab=tab), lw=dict(PM=PM))
+    spec = dict(rows={'slip': np.array([0, 1, 2, 3, 4, 5]), 'mfd': np.array([6, 7]), 'paleo': np.array([8, 9])})
+    ms = mad_spec(T, P, spec, np.array([8, 9]), None, 0.0, 0.0, 1.0, paleo_mode='years')
+    ok = True
+    for scale in (1.0, 2.0):
+        C = np.zeros((n, 10))
+        z0 = g_.standard_normal(n)                        # section 0: one error, three rows of 1/3 each
+        C[:, 0:3] = (z0[:, None] ** 2) / 3.0
+        cdf = np.cumsum(pp)
+        Y = np.interp(g_.random(n), cdf, yg)              # section 1: one rate from the density, each row kappa g(Y)
+        gY = np.interp(Y, yg, gt)
+        C[:, 3], C[:, 4] = kap[0] * gY, kap[1] * gY
+        C[:, 5] = g_.standard_normal(n) ** 2              # a lone Gaussian row
+        C[:, 6:8] = (scale * g_.standard_normal((n, 2))) ** 2   # the MFD bins (residuals x scale)
+        zp = g_.standard_normal((n, 2))
+        sites = dict(paleo=np.stack([site_misfit(ths[j], bests[j], quantile_u(ths[j], zp[:, j]), 'years') for j in range(2)], 1))
+        q = mad_stat(ms, C, 1.0, sites)
+        for j, d_ in enumerate(ms):
+            want = scale if d_['name'] == 'mfd' else 1.0
+            se = q[:, j].std() / np.sqrt(n)
+            z_ = (q[:, j].mean() - want) / se
+            ok &= abs(z_) < 4
+            print(f'   even-MAD q, {d_["name"]} ({d_["n_meas"]} measurements, E {d_["E_total"]:.2f}): {q[:, j].mean():.4f} '
+                  f'(expected {want:g}, z {z_:+.2f})' + (f'; MFD residuals x{scale:g}' if d_['name'] == 'mfd' else ''))
+    print('SELFTEST (even-MAD statistic) ' + ('PASSED' if ok else 'FAILED'))
     return ok
 
 
@@ -6424,6 +6502,119 @@ def vc_spec(T, P, GL, pm_rows, mf_rows, a):
     return dict(rows=rows, E=E, pm_tg=pm_tg)
 
 
+SQRT_2_PI = math.sqrt(2.0 / math.pi)                    # E|z| for a standard normal (and for a split normal, side by side)
+
+
+def curve_sqrt_mean(th, best, mode, n=6001):
+    """E[sqrt(m)], m a paleo site's or MFD bin's curve misfit (paleo_misfit.site_misfit) with the rate drawn from the
+    curve itself: paleo_misfit.site_moments' integral, of sqrt(m) in place of m (REWEIGHT 'even-MAD')."""
+    from scipy.stats import norm as norm_
+    from paleo_misfit import quantile_u, site_misfit
+    z = np.linspace(-9.0, 9.0, n)
+    w = norm_.pdf(z)
+    w /= w.sum()
+    return float(w @ np.sqrt(np.maximum(site_misfit(th, best, quantile_u(th, z), mode), 0.0)))
+
+
+def mad_spec(T, P, spec, pm_rows, mf_rows, b_s, b_m, b_p, paleo_mode='years'):
+    """REWEIGHT 'even-MAD' (2026-11-30, the user's choice): each data group's fit as the mean absolute deviation of its
+    measurements, the even-fit rule's q in place of the RMS misfit. A measurement is a slip-rate section (its subsection
+    rows together; a row outside sections on its own), an MFD bin, a paleo site. Measurement s, with misfit m_s and
+    expected misfit E_s (its share of the fit check: a template-shared section 1/n, as for the RMS), has |z_s| =
+    sqrt(m_s / E_s), and the group's q = sum_s E_s |z_s| / sum_s E_s E|z_s| = sum_s sqrt(E_s m_s) / sum_s sqrt(E_s) c_s,
+    c_s = E[sqrt(m_s)] if the uncertainties are right: so q = 1 for a group fitting as stated, and q = k for Gaussian
+    residuals k times their sds, as the RMS. c_s: a Gaussian or split normal sqrt(E_s) sqrt(2/pi); an exact slip density
+    sqrt(kappa_s) E_p[sqrt(g)] (g = -2 ln p - min, its table from cleaning, the section's rows sharing one value of the
+    rate); a paleo or MFD curve by integration (curve_sqrt_mean). Returns, per group in spec's order, dict(rows (the
+    groups' rows scored in C_), A (rows -> measurements, sparse), E, c (per row measurement), and for the curves cE, cc,
+    cidx (the sites' or bins' places in the recorded per-site misfits))."""
+    if any(b_ not in (0.0, 1.0) for b_ in (b_s, b_m, b_p)):
+        raise SystemExit('REWEIGHT even-MAD: with each group wholly Gaussian or wholly a curve (no half-and-half misfits)')
+    if b_s != 0.0:
+        raise SystemExit('REWEIGHT even-MAD: with the slip rates scored in rate (exact or split normal), not in log10')
+    if T.slip_sum is not None or getattr(T, 'msum', None) is not None or getattr(T, 'mstep', None) is not None:
+        raise SystemExit('REWEIGHT even-MAD is not implemented with --slip-sum, --mfd-summary, --mfd-gr-tau or --mfd-step-sd')
+    nd = T.n_data                                        # the data rows (after them, any balance or summed rows)
+    sec = np.asarray(P['section'])
+    weigh = P.get('slip_sections') != 'none'
+    ts = np.asarray(P['template_scale'], float) if P.get('template_scale') is not None else np.ones(len(sec))
+    split = getattr(T, 'split', None)
+    L2 = None if split is None else np.asarray(split['L2'], float)
+    tab = None if split is None else split.get('tab')
+    key = np.asarray(P['slip_pdf_key']) if P.get('slip_pdf_key') is not None else None
+    dens = {}                                            # each exact density's E[g] and E[sqrt g] under itself
+
+    def dens_moments(k):
+        if k not in dens:
+            off_k = np.asarray(P['slip_pdf_off'], np.int64)
+            g = np.asarray(P['slip_pdf_g'][off_k[k]:off_k[k + 1]], float)
+            p = np.exp(-0.5 * (g - g.min()))
+            p /= p.sum()
+            dens[k] = (float(p @ (g - g.min())), float(p @ np.sqrt(g - g.min())))
+        return dens[k]
+    curve_rows = set()
+    if pm_rows is not None and b_p >= 1.0:
+        curve_rows |= set(np.asarray(pm_rows).tolist())
+    if mf_rows is not None and b_m >= 1.0:
+        curve_rows |= set(np.asarray(mf_rows).tolist())
+    import scipy.sparse as sp_
+    out = []
+    for g_ in [g for g in VC_GROUPS if g in spec['rows']]:
+        rows_ = np.asarray(spec['rows'][g_], np.int64)
+        rows_ = rows_[(rows_ < nd) & ~np.isin(rows_, list(curve_rows))]
+        mid = {}                                          # measurement of each row: its section, or the row itself
+        meas = np.array([mid.setdefault(('s', int(sec[r])) if sec[r] >= 0 else ('r', int(r)), len(mid)) for r in rows_], np.int64)
+        S = len(mid)
+        Er, kap, gs, ks = np.zeros(len(rows_)), np.zeros(S), np.zeros(S), np.full(S, -1)
+        Eg = np.zeros(S)
+        cnt = np.bincount(meas, minlength=S)
+        for i, r in enumerate(rows_):
+            s = meas[i]
+            if L2 is not None and L2[r] < 0 and tab is not None:    # an exact density's table
+                k = int(key[r])
+                e_r = float(tab['E'][int(-L2[r] - 1)])
+                kap[s] += e_r / float(P['slip_pdf_E'][k])   # kappa of the row (the table's E = kappa E[g], cleaning's E[g])
+                ks[s] = k
+                Er[i] = e_r
+            else:                                         # a Gaussian or split normal: its share of the fit check
+                Er[i] = (ts[r] ** 2 / cnt[s] if weigh else ts[r] ** 2) if sec[r] >= 0 else 1.0
+                Eg[s] += Er[i]
+        E_s = np.bincount(meas, weights=Er, minlength=S)
+        c_s = np.where(ks >= 0, np.sqrt(kap) * np.array([dens_moments(k)[1] if k >= 0 else 0.0 for k in ks]), 0.0)
+        c_s = c_s + np.sqrt(Eg) * SQRT_2_PI
+        d_ = dict(name=g_, rows=rows_, A=sp_.csr_matrix((np.ones(len(rows_)), (np.arange(len(rows_)), meas)), shape=(len(rows_), S)),
+                  E=E_s, c=c_s, cE=np.zeros(0), cc=np.zeros(0), csrc=None, cidx=np.zeros(0, np.int64))
+        if g_ == 'paleo' and pm_rows is not None and b_p >= 1.0:
+            PM_ = T.lw['PM']
+            d_.update(cE=np.asarray(PM_['E'], float), csrc='paleo', cidx=np.arange(len(pm_rows)),
+                      cc=np.array([curve_sqrt_mean(th_, b_, paleo_mode) for th_, b_ in zip(PM_['th'], PM_['best'])]))
+        if g_ == 'mfd' and mf_rows is not None and b_m >= 1.0:
+            MF_ = T.lw['MF']
+            d_.update(cE=np.asarray(MF_['E'], float), csrc='mfd', cidx=np.arange(len(mf_rows)),
+                      cc=np.array([curve_sqrt_mean(th_, b_, 'log') for th_, b_ in zip(MF_['th'], MF_['best'])]))
+        d_['den'] = float(np.sum(np.sqrt(E_s) * c_s) + np.sum(np.sqrt(d_['cE']) * d_['cc']))
+        d_['E_total'] = float(E_s.sum() + d_['cE'].sum())
+        d_['n_meas'] = S + len(d_['cE'])
+        out.append(d_)
+    return out
+
+
+def mad_stat(spec, C_, sig2, sites):
+    """REWEIGHT 'even-MAD': each group's q at a recorded draw (mad_spec), chains x groups. C_: each data row's term (on
+    sigma^2's scale, unweighted), chains x rows; sites: {'paleo': chains x sites, 'mfd': chains x bins}, each curve's
+    misfit."""
+    q = np.zeros((C_.shape[0], len(spec)))
+    for j, d_ in enumerate(spec):
+        num = np.zeros(C_.shape[0])
+        if len(d_['rows']):
+            ms = np.maximum(np.asarray((d_['A'].T @ (C_[:, d_['rows']] / sig2).T).T), 0.0)
+            num += np.sqrt(ms * d_['E'][None, :]) @ np.ones(len(d_['E']))
+        if d_['csrc'] is not None:
+            num += np.sqrt(np.maximum(sites[d_['csrc']], 0.0) * d_['cE'][None, :]).sum(1)
+        q[:, j] = num / d_['den']
+    return q
+
+
 def mjoint_build(T, P, rows, orig, tau_dec, width, K, n_b=481, n_l=801, w=1.0, per='unit'):
     """--mfd-gr-tau (MFD_GR_TAU): the bins scored jointly about each draw's G-R curve. b and the level L = ln(s m / m_mid)
     are each chain's hyperparameters, under their MFD_GR priors (mfd_gr.b_logpdf, level_logpdf); the draw's curve over the
@@ -6724,7 +6915,7 @@ def main():
                          "(REWEIGHT 'learned' in the notebook: 4, since 2026-11-27, so that a group the rates can fit "
                          "exactly, the MFD, can neither collapse nor run away; integrated out, each group's misfit a "
                          "Student-t with NU degrees of freedom); 0 (default): Jeffreys' prior, as before")
-    ap.add_argument('--group-weights', default=None, choices=['equal', 'learned', 'learned-equal', 'even'],
+    ap.add_argument('--group-weights', default=None, choices=['equal', 'learned', 'learned-equal', 'even', 'even-mad'],
                     help='DATATYPES_EQUAL: weight each data group\'s log likelihood. equal (DATATYPES_EQUAL \'fixed\'): so '
                          'that the slip rates (with the summed slip rates), the MFD bins and the paleo rates count equally, '
                          'each as a third of their effective measurements in all (the fit check\'s counts). learned '
@@ -6733,7 +6924,9 @@ def main():
                          'its uncertainties are right; Fukuda & Johnson 2010\'s variance components), so each group settles '
                          'where its misfit matches its uncertainties; with --mfd-gr-tau the bins\' weight scales the G-R '
                          'term, its tolerance in effect TAU / sqrt(w). chi2 as fitted and every group\'s misfit are '
-                         'recorded unweighted')
+                         'recorded unweighted. even (REWEIGHT \'even-RMS\'): OpenSHA\'s even-fit rule in burn-in on each '
+                         'group\'s RMS misfit, then frozen; even-mad (\'even-MAD\', 2026-11-30): the same rule on each group\'s '
+                         'mean absolute deviation per measurement over its expected value (mad_spec)')
     ap.add_argument('--mfd-gr-tau', type=float, default=None, metavar='TAU',
                     help='MFD_GR_TAU, with --mfd-misfit pdf (MFD_GR): the bins scored jointly about each draw\'s G-R curve, '
                          'its b and level (ln of the N scaling times the magnitude-uncertainty factor) each chain\'s '
@@ -6890,6 +7083,7 @@ def main():
         ok &= selftest_learned()
         ok &= selftest_learned(threads=(2,), mode='learned-equal', Es=2.0, Ep=1.0)
         ok &= selftest_even()
+        ok &= selftest_mad()
         ok &= selftest_learned_log()
         ok &= selftest_neutral()
         ok &= selftest_exact(backends=('c',), off=(1.0, -1.0))   # NEUTRAL_PRIOR's offsets in the off-bound fast path
@@ -6934,6 +7128,14 @@ def main():
             print('group weights (--group-weights even, REWEIGHT \'even\'): OpenSHA\'s even-fit reweighting, every data group\'s '
                   f'weight on its log likelihood adjusted over the first {EVEN_ADAPT_SHARE:.0%} of burn-in ({EVEN_ROUNDS} rounds) so '
                   'that each group\'s RMS misfit, sqrt(misfit / expected), is the same, then frozen, one set for every chain; '
+                  f'each round\'s factor at most x{EVEN_MAX_STEP:g}, each weight within x{EVEN_MAX_TOTAL:g} of 1, the total '
+                  'weight (sum of E_g w_g) conserved')
+        elif a.group_weights == 'even-mad':
+            print('group weights (--group-weights even-mad, REWEIGHT \'even-MAD\'): OpenSHA\'s even-fit reweighting on each data '
+                  'group\'s mean absolute deviation, every group\'s weight on its log likelihood adjusted over the first '
+                  f'{EVEN_ADAPT_SHARE:.0%} of burn-in ({EVEN_ROUNDS} rounds) so that each group\'s mean |z| per measurement '
+                  '(|z| = sqrt(misfit / expected) of a slip section, MFD bin or paleo site, weighted by its expected misfit), '
+                  'over its value if the uncertainties are right, is the same, then frozen, one set for every chain; '
                   f'each round\'s factor at most x{EVEN_MAX_STEP:g}, each weight within x{EVEN_MAX_TOTAL:g} of 1, the total '
                   'weight (sum of E_g w_g) conserved')
         elif a.group_weights == 'learned-equal':
@@ -7805,6 +8007,15 @@ def main():
     if GL is not None:                             # DATATYPES_EQUAL 'learned': each group's rows and expected misfit
         T.vc_spec = vc_spec(T, P, GL, pm_rows, mf_rows, a)
         T.vc_spec['mode'] = a.group_weights
+        if a.group_weights == 'even-mad':            # REWEIGHT 'even-MAD': each group's measurements, E and E[sqrt]
+            from cru_common import misfit_log_weight as mlw_
+            from paleo_misfit import curve_mode as curve_mode_of
+            T.vc_spec['mad'] = mad_spec(T, P, T.vc_spec, pm_rows, mf_rows, mlw_(a.slip_misfit), mlw_(a.mfd_misfit),
+                                        mlw_(a.paleo_misfit), paleo_mode=curve_mode_of(a.paleo_misfit))
+            print('group weights (REWEIGHT even-MAD): each group\'s measurements, their expected misfit (as the RMS\'s E) '
+                  'and the mean |z| expected: ' + '; '.join(f'{d_["name"]} {d_["n_meas"]} measurements, E {d_["E_total"]:.1f} '
+                                                            f'(the RMS\'s {T.vc_spec["E"][d_["name"]]:.1f})'
+                                                            for d_ in T.vc_spec['mad']))
         fix_ = [g_.strip() for g_ in a.group_weights_fix.split(',') if g_.strip()]
         if fix_:                                     # --group-weights-fix: these groups' weights held at 1 (not learned)
             bad_ = [g_ for g_ in fix_ if g_ not in VC_GROUPS]
@@ -7824,7 +8035,7 @@ def main():
             print(f'   each weight\'s prior Gamma({a.group_weights_nu / 2:g}, rate {a.group_weights_nu / 2:g}), mean 1 '
                   f'(--group-weights-nu {a.group_weights_nu:g}): proper, so a group the rates can fit exactly neither '
                   'collapses nor runs away; integrated out, a Student-t misfit')
-        print(('group weights (REWEIGHT even): each group\'s expected misfit E, the RMS misfit\'s scale: ' if a.group_weights == 'even'
+        print(('group weights (REWEIGHT even): each group\'s expected misfit E, the RMS misfit\'s scale: ' if a.group_weights in EVEN_MODES
                else 'learned group weights: each group\'s expected misfit E (its Gamma\'s shape is the groups\' mean E / 2): '
                if a.group_weights == 'learned-equal' else 'learned group weights: each group\'s expected misfit E (its Gamma\'s shape is E / 2): ')
               + ', '.join(f'{g_} {e_:.1f}' for g_, e_ in T.vc_spec['E'].items()))

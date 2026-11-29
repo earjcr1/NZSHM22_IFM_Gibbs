@@ -156,8 +156,9 @@ def main():
     msum = mtau == 'summary'                           # since 2026-11-27: MFD_GR's MFD scored by the model's own b and N5
     mtau = None if msum else mtau
     gwts = cfg.get('datatypes_equal') in (True, 'fixed')   # DATATYPES_EQUAL (2026-11-18) / REWEIGHT 'fixed': equal counts
-    gwl = cfg.get('datatypes_equal') in ('learned', 'learned-equal', 'even')   # REWEIGHT (2026-11-26/27): weights set in the run
+    gwl = cfg.get('datatypes_equal') in ('learned', 'learned-equal', 'even', 'even-mad')   # REWEIGHT (2026-11-26/27): weights set in the run
     rwmode = cfg.get('datatypes_equal')                # REWEIGHT's mode (recorded under its old key)
+    rwname = cfg.get('reweight')                       # and its name since 2026-11-30 (None for a run from before it)
     mtau_unit = cfg.get('mfd_gr_tau_per') == 'unit'    # MFD_GR_TAU per sqrt(unit M) (2026-11-26); per step before
     mtau_step = (mtau * math.sqrt(0.1) if mtau_unit else mtau) if mtau else None   # a 0.1 step's tolerance, decades
     dsr = cfg.get('slip_along') or 'uniform'          # SLIP_ALONG_RUPTURE (2026-11-17): each rupture's slip along it
@@ -861,10 +862,15 @@ def main():
           ] + ([['MFD_MONOTONIC', str(mono), 'no magnitude bin\u2019s total above its lower neighbour\u2019s where the '
                  'targets do not rise' + (f', and where they rise, the rise capped {rise_cap[2]:g} sd above the target '
                                           'difference' if rise_cap else '') + ' (a hard constraint, gibbs.py --mfd-monotonic)']] if mono else []) + (
-          [['REWEIGHT', repr('even'), 'each data group\u2019s weight on its log likelihood (the slip rates, the MFD, the paleo '
+          [['REWEIGHT', repr(rwname or 'even-RMS'), 'each data group\u2019s weight on its log likelihood (the slip rates, the MFD, the paleo '
             'sites) adjusted over burn-in as OpenSHA\u2019s even-fit reweighting does, until every group\u2019s RMS misfit (its '
             'misfit over its expected value, square-rooted) is the same, then frozen for every chain (gibbs.py --group-weights '
             'even); \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if rwmode == 'even' else
+          [['REWEIGHT', repr(rwname or 'even-MAD'), 'each data group\u2019s weight on its log likelihood (the slip rates, the MFD, the '
+            'paleo sites) adjusted over burn-in by OpenSHA\u2019s even-fit rule, on each group\u2019s mean absolute deviation '
+            'per measurement (a slip section, a bin, a site: the root of its misfit over its expected misfit), over its value '
+            'were the uncertainties right, until it is the same for every group, then frozen for every chain (gibbs.py '
+            '--group-weights even-mad); \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if rwmode == 'even-mad' else
           [['REWEIGHT', repr(rwmode), 'each data group\u2019s weight on its log likelihood drawn with the rates, per chain, at '
             'every recorded draw, '
             + ('every group with the same Gamma shape, so each pulls on the rates by the same share of the log of its misfit '
@@ -875,7 +881,7 @@ def main():
                + 'so each group settles where its misfit matches its uncertainties (variance components, '
                'Fukuda & Johnson 2010; gibbs.py --group-weights learned' + (' --group-weights-nu' if cfg.get('reweight_nu') else '') + ')')
             + '; \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if gwl else
-          [['REWEIGHT', repr('fixed'), 'each data group\u2019s log likelihood weighted so that the slip rates (with the summed '
+          [['REWEIGHT', repr(rwname or 'equal-count'), 'each data group\u2019s log likelihood weighted so that the slip rates (with the summed '
             'slip rates), the MFD bins and the paleo rates count equally, each a third of their effective measurements in all '
             '(gibbs.py --group-weights); \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if gwts else []) + (
           [['MFD_GR_TAU', f'{mtau:g}', f'the bins scored jointly about each draw\u2019s G-R curve, its b and level drawn under '

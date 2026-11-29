@@ -1291,7 +1291,7 @@ def reference_list(specs, P):
 
 
 FIGURE_SETTINGS = (('MISFIT_SLIP', 'misfit_slip'), ('MISFIT_MFD', 'misfit_mfd'),
-                   ('MISFIT_PALEO', 'misfit_paleo'), ('MFD_MONOTONIC', 'mfd_monotonic'), ('MFD_GR', 'mfd_gr'), ('REWEIGHT', 'datatypes_equal'), ('NEUTRAL_PRIOR', 'neutral_prior'), ('SLIP_ALONG_RUPTURE', 'slip_along'),
+                   ('MISFIT_PALEO', 'misfit_paleo'), ('MFD_MONOTONIC', 'mfd_monotonic'), ('MFD_GR', 'mfd_gr'), ('REWEIGHT', 'reweight'), ('NEUTRAL_PRIOR', 'neutral_prior'), ('SLIP_ALONG_RUPTURE', 'slip_along'),
                    ('CFM_TIMEFRAME', 'cfm_timeframe'),
                    ('CFM_TEMPLATE_RHO', 'cfm_template_rho'),
                    ('SLIP_RATE_FACTOR', 'slip_rate_factor'),
@@ -1356,6 +1356,10 @@ def run_settings(config, problem):
             cfg['mfd_gr'] = 'False'
     if 'datatypes_equal' not in cfg and ('preset' in cfg or 'run_minutes' in cfg):   # DATATYPES_EQUAL (2026-11-18): before it, off
         cfg['datatypes_equal'] = False
+    if 'reweight' not in cfg and 'datatypes_equal' in cfg:   # REWEIGHT's names (2026-11-30) for a run from before them
+        v_ = cfg['datatypes_equal']
+        cfg['reweight'] = ({False: None, None: None, True: 'equal-count', 'fixed': 'equal-count', 'even': 'even-RMS',
+                            'even-mad': 'even-MAD'}.get(v_, v_) if v_ is None or isinstance(v_, (bool, str)) else v_)
     if 'neutral_prior' not in cfg and ('preset' in cfg or 'run_minutes' in cfg):   # NEUTRAL_PRIOR (2026-11-27): before it, off
         cfg['neutral_prior'] = False
     if 'mfd_gr_tau' not in cfg and ('preset' in cfg or 'run_minutes' in cfg):      # MFD_GR_TAU (2026-11-18, in place of MFD_STEP_SD):

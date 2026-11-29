@@ -21,6 +21,8 @@ import time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from run_config import REWEIGHT_CONFIG, REWEIGHT_GIBBS   # noqa: E402 (REWEIGHT's names to gibbs.py's and the config's)
 _G = {}                                               # the notebook's namespace, given to setup()
 SH_SECONDS = [0.0]                                    # the time the scripts have taken (idle time not counted)
 TIMES = {}                                            # the run's timings: before sampling, sampling, after
@@ -84,11 +86,12 @@ def setup(g):
            'or False')
     _check(isinstance(g.get('CSEP_REGION', False), bool), 'CSEP_REGION', g.get('CSEP_REGION'),
            'use True (the subsections and ruptures entirely outside the CSEP region left out) or False')
-    _check(g['REWEIGHT'] in ('even', 'fixed', False), 'REWEIGHT', g['REWEIGHT'],
-           "use True (OpenSHA's even-fit reweighting in burn-in, then frozen; 'even' also accepted) or False (every type "
-           "with its stated uncertainties); 'fixed' (equal counts) left the notebook on 2026-11-30, 'learned' and "
-           "'learned-equal' on 2026-11-27 (gibbs.py --group-weights equal, learned, learned-equal); 'fixed' remains for an "
-           "older notebook's DATATYPES_EQUAL = True")
+    from run_config import REWEIGHT_CHOICES
+    _check(g['REWEIGHT'] in REWEIGHT_CHOICES, 'REWEIGHT', g['REWEIGHT'],
+           "use None (every data type with its stated uncertainties), 'equal-count' (each type weighted by its effective "
+           "measurements, a third each), 'even-RMS' (OpenSHA's even-fit reweighting on the RMS misfit, in burn-in, then "
+           "frozen) or 'even-MAD' (the same on each type's mean absolute deviation per measurement); 'learned' and "
+           "'learned-equal' left the notebook on 2026-11-27 (gibbs.py --group-weights learned, learned-equal)")
     g['PLATE_LIMITS'] = f"{g['SLIP_RATE_FACTOR']:g}" if g['PLATE_RATE'] else None   # as gibbs.py --plate-rate takes it
     _check(num(g['RUN_MINUTES']) and g['RUN_MINUTES'] > 0, 'RUN_MINUTES', g['RUN_MINUTES'], 'give the run\'s length in minutes')
     from run_plan import TARGETS
@@ -160,7 +163,8 @@ def record_config(**more):
             moment_constant=g.get('MOMENT_CONSTANT', 9.05),
             csep_region=g.get('CSEP_REGION', False),
             junction_cuts=g.get('JUNCTION_CUTS'), mmin=g.get('MMIN', 6.8),   # CSEP_REGION (2026-11-26); off for notebooks from before it
-            datatypes_equal=g['REWEIGHT'],   # REWEIGHT since 2026-11-27 (the key kept for older runs' readers)
+            datatypes_equal=REWEIGHT_CONFIG[g['REWEIGHT']],   # REWEIGHT under its old key and values, for older runs' readers
+            reweight=g['REWEIGHT'],          # and its name since 2026-11-30 (None, 'equal-count', 'even-RMS', 'even-MAD')
             neutral_prior=g['NEUTRAL_PRIOR'],   # NEUTRAL_PRIOR (2026-11-27; run_config: False for notebooks from before it)
             plate_rate=g['PLATE_RATE'] and g['SLIP_RATE_FACTOR'] or None, paleo_misfit=g['PALEO_MISFIT'],
             mfd_misfit=g['MFD_MISFIT'], slip_misfit=g['SLIP_MISFIT'], cfm_sliprates=g['CFM_SLIPRATES'], cfm_file=g['CFM_CSV'],
@@ -458,7 +462,7 @@ def _terms(gibbs=False):
     if g['MFD_MONOTONIC']:
         a += ['--mfd-monotonic']
     if gibbs and g['REWEIGHT']:                          # each data type's log likelihood weighted (the sampler only)
-        a += ['--group-weights', 'equal' if g['REWEIGHT'] == 'fixed' else g['REWEIGHT']]   # 'fixed': equal counts
+        a += ['--group-weights', REWEIGHT_GIBBS[g['REWEIGHT']]]   # equal, even, even-mad (run_config)
     if g['PLATE_RATE']:
         a += ['--plate-rate', g['PLATE_LIMITS']]
     if g['SLIP_SUM']:
