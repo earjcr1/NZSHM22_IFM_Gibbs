@@ -85,10 +85,10 @@ def setup(g):
     _check(isinstance(g.get('CSEP_REGION', False), bool), 'CSEP_REGION', g.get('CSEP_REGION'),
            'use True (the subsections and ruptures entirely outside the CSEP region left out) or False')
     _check(g['REWEIGHT'] in ('even', 'fixed', False), 'REWEIGHT', g['REWEIGHT'],
-           "use 'even' (OpenSHA's even-fit reweighting in burn-in, then frozen), 'fixed' (each data type's uncertainties "
-           "scaled as if every type had the same number of effective measurements, a third of them each; True before "
-           "2026-11-27) or False (every type with its stated uncertainties); 'learned' and 'learned-equal' left the "
-           "notebook on 2026-11-27 (gibbs.py --group-weights learned, learned-equal)")
+           "use True (OpenSHA's even-fit reweighting in burn-in, then frozen; 'even' also accepted) or False (every type "
+           "with its stated uncertainties); 'fixed' (equal counts) left the notebook on 2026-11-30, 'learned' and "
+           "'learned-equal' on 2026-11-27 (gibbs.py --group-weights equal, learned, learned-equal); 'fixed' remains for an "
+           "older notebook's DATATYPES_EQUAL = True")
     g['PLATE_LIMITS'] = f"{g['SLIP_RATE_FACTOR']:g}" if g['PLATE_RATE'] else None   # as gibbs.py --plate-rate takes it
     _check(num(g['RUN_MINUTES']) and g['RUN_MINUTES'] > 0, 'RUN_MINUTES', g['RUN_MINUTES'], 'give the run\'s length in minutes')
     from run_plan import TARGETS

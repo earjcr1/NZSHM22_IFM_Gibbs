@@ -584,8 +584,11 @@ check("sh('model_audit.py', '.')" in NBALL and all(f'def {m}(' in open(f'{ROOT}/
       "against NZSHM22's) and the solution against NZSHM22's (concentration, connections, participation, cumulant "
       "magnitudes, b-values, where the rate sits, partners), reported and flagged, changing nothing")
 
-check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not re.search(r'^(DATATYPES_EQUAL|MFD_GR_TAU) = ', cells[0][1], re.M)
-      and "MFD_GR_TAU=" not in _RETIRED and "'MFD_GR_TAU'" not in src['cru_common.py'] and "fixed['REWEIGHT'] = 'fixed' if rw_ is True else False if rw_ is None else rw_" in src['run_config.py']
+check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["True"] and not re.search(r'^(DATATYPES_EQUAL|MFD_GR_TAU) = ', cells[0][1], re.M)
+      and "MFD_GR_TAU=" not in _RETIRED and "'MFD_GR_TAU'" not in src['cru_common.py']
+      and "fixed['REWEIGHT'] = 'even' if rw_ is True or rw_ == 'even' else False if rw_ is None or rw_ is False else rw_" in src['run_config.py']
+      and "REWEIGHT = 'fixed' left the notebook on 2026-11-30" in src['run_config.py']
+      and "fixed['REWEIGHT'] = 'fixed' if rw_ is True else False if rw_ is None else rw_" in src['run_config.py']   # DATATYPES_EQUAL
       and 'static __thread double SPT_W' in src['gibbs.py'] and 'void sp_weight(double w)' in src['gibbs.py']
       and '\ndef vc_build(' in src['gibbs.py'] and '\ndef vc_apply(' in src['gibbs.py'] and '\ndef vc_spec(' in src['gibbs.py']
       and '\ndef even_update(' in src['gibbs.py'] and "choices=['equal', 'learned', 'learned-equal', 'even']" in src['gibbs.py']
@@ -602,7 +605,7 @@ check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even'"] and not 
       and "str(z.get('group_mode', 'learned')) == 'even'" in src['check_convergence.py']
       and "'--mfd-gr-tau-per'" in src['gibbs.py'] and '\ndef gr_tau(' in src['cru_common.py']
       and "selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int64_t *SBST, const stctx *ST)' in src['gibbs.py'],
-      "notebook REWEIGHT = 'even' (2026-11-27, the user's names and choices; DATATYPES_EQUAL before, True read as 'fixed'; notebook values 'even', 'fixed', False; 'learned' (with --group-weights-nu, --group-weights-fix) and 'learned-equal' gibbs.py only): "
+      "notebook REWEIGHT = True (since 2026-11-30, the user's choice: True or 'even' the even-fit reweighting, False none; 'fixed' refused, gibbs.py --group-weights equal only; an older notebook's DATATYPES_EQUAL = True still read as 'fixed'. 2026-11-27, the user's names and choices: notebook values 'even', 'fixed', False; 'learned' (with --group-weights-nu, --group-weights-fix) and 'learned-equal' gibbs.py only): "
       "'learned' (per-chain variance components, 2026-11-26; since 2026-11-27 each weight's prior Gamma(2, 2), nu = 4, the user's choice: gibbs.py --group-weights-nu 4, Jeffreys' (0) the command line's default; run name _rwlearnednu4), 'learned-equal' (out of the notebook since 2026-11-27, gibbs.py only) (one shape, the "
       "groups' mean E, for every group: each pulls by K/2 ln of its misfit, selftest_learned's variant), 'even' (OpenSHA's "
       "even-fit rule over 75% of burn-in, 40 rounds, then frozen for every chain; RMS misfits sqrt(m/E) equalized, x2 a round, "

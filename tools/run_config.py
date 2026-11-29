@@ -103,9 +103,15 @@ def derived_settings(g):
     fixed['DISPERSED_STARTS'] = DISPERSED_STARTS
     fixed.update({k: ov.get(k, g.get(k, v)) for k, v in RETIRED.items()})   # retired from the notebook (2026-11-27)
     fixed['MMIN'] = ov.get('MMIN', g.get('MMIN', 6.8))
-    rw_ = g.get('REWEIGHT', g.get('DATATYPES_EQUAL', False))   # REWEIGHT (2026-11-27; DATATYPES_EQUAL before, True its 'fixed')
-    fixed['REWEIGHT'] = 'fixed' if rw_ is True else False if rw_ is None else rw_   # 'fixed': equal counts (True before
-                                                       # 2026-11-27); None read as False, no reweighting
+    if 'REWEIGHT' in g:                                  # REWEIGHT True/False since 2026-11-30 (the user's choice): True (or
+        rw_ = g['REWEIGHT']                              # 'even') OpenSHA's even-fit reweighting, False (or None) none
+        if rw_ == 'fixed':
+            raise ValueError("REWEIGHT = 'fixed' left the notebook on 2026-11-30 (gibbs.py --group-weights equal from the "
+                             "command line); use True (the even-fit reweighting) or False")
+        fixed['REWEIGHT'] = 'even' if rw_ is True or rw_ == 'even' else False if rw_ is None or rw_ is False else rw_
+    else:                                                # an older notebook's DATATYPES_EQUAL (before 2026-11-27): True its
+        rw_ = g.get('DATATYPES_EQUAL', False)            # equal counts ('fixed'), None read as False
+        fixed['REWEIGHT'] = 'fixed' if rw_ is True else False if rw_ is None else rw_
     fixed['NEUTRAL_PRIOR'] = g.get('NEUTRAL_PRIOR', False)   # NEUTRAL_PRIOR (2026-11-27): off for notebooks from before it   # out of the notebook since 2026-11-26; run_nb.py MMIN= for tests
     fixed.update({k: v for k, v in ov.items() if k in FIXED})
     fixed['SPLIT_MERGE'] = g.get('SPLIT_MERGE', 0)
