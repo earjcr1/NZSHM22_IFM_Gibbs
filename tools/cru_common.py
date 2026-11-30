@@ -1840,7 +1840,22 @@ def detect_bin_rows(G, d, rtol=1e-6):
             cur = [j]
     runs.append(cur)
     partitions = lambda rows: bool(np.all(np.asarray((Gr[rows] != 0).sum(0)).ravel() == 1))
-    good = [r for r in runs if len(r) >= 2 and partitions(r)]
+
+    def best_window(r):
+        """The run itself if it partitions, else its longest stretch of consecutive rows that does (2026-11-30: with
+        TURN_MAX's final rules the last slip-rate rows at 927k hold one rupture each, so their coefficients are trivially
+        equal, and once the penalty row between them goes they run straight into the bins)."""
+        if partitions(r):
+            return r
+        if len(r) > 200:
+            return None
+        for w in range(len(r) - 1, 1, -1):
+            for i in range(len(r) - w + 1):
+                if partitions(r[i:i + w]):
+                    return r[i:i + w]
+        return None
+
+    good = [w for w in (best_window(r) for r in runs if len(r) >= 2) if w is not None]
     if len(good) == 1:
         return np.array(good[0])
     if not good and len(runs) > 1 and partitions(cand):
