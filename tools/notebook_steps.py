@@ -537,7 +537,9 @@ def plan_runs():
         shutil.rmtree(cdir, ignore_errors=True)
         ref, diff = run_plan.reference(g['DATA_DIR'], g['CONFIG'], exclude=g['RUN_DIR'])
         post, how = run_plan.post_estimate(ref, SH_SECONDS[0])
-        plan = run_plan.plan(g['RUN_MINUTES'], g['THREADS'], cost, SH_SECONDS[0], post, g['TARGETS'], ref, diff)
+        speed, speed_how = run_plan.speed_factor(ref)  # the calibration's bias on the reference run (2026-11-30)
+        plan = run_plan.plan(g['RUN_MINUTES'], g['THREADS'], cost, SH_SECONDS[0], post, g['TARGETS'], ref, diff,
+                             speed=speed, speed_how=speed_how)
         plan['lines'][1] += f' (post-processing {how})'
     else:
         plan = dict(g['RUN_PLAN'], fixed=True, targets=g['TARGETS'], lines=[f"run plan fixed by RUN_PLAN (a test): {g['RUN_PLAN']}"])

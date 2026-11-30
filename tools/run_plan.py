@@ -186,10 +186,11 @@ def _round_down(s):
     return int(s // step * step)
 
 
-def plan(minutes, threads, cost, spent_s, post_s, targets, ref=None, ref_diff=None):
+def plan(minutes, threads, cost, spent_s, post_s, targets, ref=None, ref_diff=None, speed=1.0, speed_how=''):
     """The run lengths for RUN_MINUTES, with the reasoning as lines. cost: the calibration's (calibration(), at
     CHAINS_PER_THREAD x threads chains: a sweep's time a + b / thin, and the setup per run); spent_s: the time the notebook
-    has spent; post_s: the post-processing to come; ref: the reference run (reference()) for the prediction. Returns
+    has spent; post_s: the post-processing to come; ref: the reference run (reference()) for the prediction; speed: the
+    factor on the calibrated time per sweep (speed_factor: the reference run's measured time over its calibration). Returns
     dict(chains, sweeps, burn, thin, hyper_every, replicates, sweep_s (at that thin), setup_s, predicted, minutes_needed,
     lines)."""
     K = CHAINS_PER_THREAD * threads
@@ -198,7 +199,7 @@ def plan(minutes, threads, cost, spent_s, post_s, targets, ref=None, ref_diff=No
     nd, _ = needs(targets)
     tau = ref['tau'] if ref else {}
     setup_s = cost['setup'] + cost.get('dense', 0.0)        # each run pays its setup and its dense starts' first sweeps
-    sec = lambda th: cost['a'] + cost['b'] / th          # a sweep's time, recording a draw every th sweeps
+    sec = lambda th: speed * (cost['a'] + cost['b'] / th)   # a sweep's time, recording a draw every th sweeps
     afford = lambda r, th: (budget - r * setup_s) / (r * sec(th))
     burn_of = lambda S_: BURN_MAX if S_ * BURN_FRAC >= BURN_MAX else int(round(S_ * BURN_FRAC, -1 if S_ >= 500 else 0))
 
@@ -227,7 +228,8 @@ def plan(minutes, threads, cost, spent_s, post_s, targets, ref=None, ref_diff=No
          f'{post_s / 60:.1f} min; a {100 * MARGIN:.0f}% margin; {max(budget, 0) / 60:.1f} min left for sampling',
          f'   calibration ({len(cost.get("thins", [])) or 1} runs of {CALIB_SWEEPS} sweeps, {K} chains, {threads} threads, a draw '
          f'recorded every {" and ".join(str(t_) for t_ in cost.get("thins", []))} sweeps): {cost["a"]:.4f} s per sweep plus '
-         f'{cost["b"]:.3f} s per recorded draw (the runs\' second halves), so {sweep_s:.4f} s per sweep at this plan\'s thin; '
+         f'{cost["b"]:.3f} s per recorded draw (the runs\' second halves)' + (f', times {speed:.3f} ({speed_how})' if speed != 1.0
+                                                                               else '') + f', so {sweep_s:.4f} s per sweep at this plan\'s thin; '
          f'{cost["setup"]:.0f} s of setup per run' + (f', and {cost["dense"]:.0f} s more for the first sweeps from dense starts'
                                                          if cost.get('dense') else ''),
          f'   chains: {K} ({CHAINS_PER_THREAD} per thread); replicates: {reps}'
@@ -272,6 +274,26 @@ def plan(minutes, threads, cost, spent_s, post_s, targets, ref=None, ref_diff=No
                 sweep_s=sweep_s, setup_s=setup_s, spent_s=spent_s, post_s=post_s, minutes=minutes, targets=targets,
                 expected_min=est / 60, predicted=pred, tau=ref['tau'] if ref else None,
                 reference=ref['run'] if ref else None, reference_differs=ref_diff, minutes_needed=need_min, lines=L)
+
+
+def speed_factor(ref):
+    """The calibration's bias, measured on the reference run (2026-11-30, the user's request to make the planner more
+    accurate): its sampling's time per sweep (timings.json's sampling_s less each replicate's setup, over its sweeps,
+    run_plan.json) over the time per sweep its own calibration gave (timings.json's sweep_s). The calibration's short runs
+    time sweeps still near their dense starts, which cost more than the rest (927k with TURN_MAX: 0.1735 s calibrated,
+    0.137 s measured). Held within 0.5-1.5; 1 without a record. Returns (factor, how)."""
+    try:
+        tm, rp = ref['timings'], json.load(open(os.path.join(ref['run'], 'run_plan.json')))
+        reps, S = int(rp.get('replicates', 1)), int(rp['sweeps'])
+        actual = (float(tm['sampling_s']) / reps - float(tm['setup_s'])) / S
+        f = actual / float(tm['sweep_s'])
+    except (TypeError, KeyError, ValueError, OSError, ZeroDivisionError):
+        return 1.0, 'no measured run to correct the calibration by'
+    if not np.isfinite(f) or f <= 0:
+        return 1.0, 'no measured run to correct the calibration by'
+    fc = float(min(max(f, 0.5), 1.5))
+    return fc, (f'{os.path.basename(ref["run"])} sampled at {actual:.4f} s per sweep against its calibration\'s '
+                f'{float(tm["sweep_s"]):.4f}' + ('' if fc == f else f', {f:.3f} held to {fc:.3f}'))
 
 
 def post_estimate(ref, spent_s):
