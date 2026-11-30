@@ -6982,14 +6982,16 @@ def main():
                          'not depend on the binning; 0.08: about 0.025 a 0.1 step), decades a step with step (before)')
     ap.add_argument('--mfd-gr-tau-per', choices=('unit', 'step'), default='unit',
                     help='--mfd-gr-tau\'s units: per sqrt(unit M) (default) or per step (runs before 2026-11-26)')
-    ap.add_argument('--mfd-monotonic', action='store_true',
-                    help='with --bins-block\'s magnitude bins: in every draw the whole MFD is non-increasing (since '
-                         '2026-11-30, the user\'s request), each 0.1 bin\'s total plus the MFD\'s fixed off-fault and '
-                         'sub-seismogenic rates there (saved by cleaning; cru_common.mfd_monotonic), from the bin below '
-                         'the lowest up: a hard constraint, alongside --band or --positive or alone. Kept by constraint '
-                         'rows, each eps x (lower bin total - upper bin total) with target -eps x the fixed parts\' drop '
-                         'between them, at a residual of 0 or more (eps = 1e-9: at most about 1e-20 on chi2); a start '
-                         'that breaks it is scaled down bin by bin first')
+    ap.add_argument('--mfd-monotonic', nargs='?', const='overall', default=None, choices=('overall', 'ruptures', 'both'),
+                    help='with --bins-block\'s magnitude bins, a hard constraint in every draw (alongside --band or '
+                         '--positive or alone; cru_common.mfd_monotonic): overall (the default; MFD_MONO_OVERALL) the whole '
+                         'MFD non-increasing, each 0.1 bin\'s total plus the MFD\'s fixed off-fault and sub-seismogenic '
+                         'rates there (saved by cleaning), from the bin below the lowest up; ruptures (MFD_MONO_RUPTURES, '
+                         'the rule before 2026-11-30) the model\'s own bins non-increasing where their targets do not rise, '
+                         'a rise capped 0.89 sd above the target difference where they do; both: the two sets. Kept by '
+                         'constraint rows, each eps x (rho x lower bin total - upper bin total) with target -eps x the '
+                         'allowance, at a residual of 0 or more (eps = 1e-9: at most about 1e-20 on chi2); a start that '
+                         'breaks it is scaled down bin by bin first')
     ap.add_argument('--cross-sections', default='all', choices=['all', 'between'],
                     help='--slip-sum and --plate-rate: their strips of cross-sections perpendicular to the plate motion '
                          '(Beavan et al. 2002\'s Euler pole), the subsections\' mean trace length wide (8.5 km at 211,000 '
@@ -7267,36 +7269,48 @@ def main():
             raise SystemExit(f'--mfd-monotonic: no row block named {a.bins_block!r} (--bins-block)')
         from cru_common import mfd_monotonic
         try:
-            MM_ = mfd_monotonic(P, a.bins_block, a.lowest_bin, a.bin_width)   # shared with best_fit_as_fitted.py, dispersed_starts.py
+            MM_ = mfd_monotonic(P, a.bins_block, a.lowest_bin, a.bin_width, mode=a.mfd_monotonic)   # shared with best_fit_as_fitted.py, dispersed_starts.py
         except ValueError as e:
             raise SystemExit(f'--mfd-monotonic: {e}')
         if MM_['cons'] is None:
             raise SystemExit('--mfd-monotonic needs the MFD\'s fixed parts (off-fault and sub-seismogenic), saved by cleaning '
                              'from the rupture set since 2026-11-30: clean again')
         Rm, mlo, members, cons_m = MM_['R'], MM_['lo'], MM_['members'], MM_['cons']
-        # since 2026-11-30 (the user's request) the whole MFD each draw implies, the bins' totals plus the off-fault and
-        # sub-seismogenic parts, is kept non-increasing: a row eps (total_k - total_k1) with target -eps allow, kept at a
-        # residual of 0 or more, eps (total_k - total_k1 + allow) >= 0 (cru_common.mfd_monotonic)
+        # overall (since 2026-11-30): the whole MFD each draw implies, the bins' totals plus the off-fault and
+        # sub-seismogenic parts, kept non-increasing; ruptures (the rule before it, back 2026-12-01 as MFD_MONO_RUPTURES):
+        # the bins' totals alone; each a row eps (rho total_k - total_k1) with target -eps allow, kept at a residual of 0
+        # or more, eps (rho total_k - total_k1 + allow) >= 0 (cru_common.mfd_monotonic)
         eps = 1e-9
         C = sp.lil_matrix((len(cons_m), n))
-        for q, (k, k1, al, _, _) in enumerate(cons_m):
+        for q, (k, k1, al, _, _, rho) in enumerate(cons_m):
             if k >= 0:
-                C[q, members[k]] = eps
+                C[q, members[k]] = eps * rho
             if k1 >= 0:
                 C[q, members[k1]] = -eps
-        d_m = np.array([-eps * al for _, _, al, _, _ in cons_m])
+        d_m = np.array([-eps * al for _, _, al, _, _, _ in cons_m])
         G_fit, d_fit = sp_csc(sp.vstack([sp.csr_matrix(G_fit), C.tocsr()])), np.r_[d_fit, d_m]
         mono = dict(cons=cons_m, MM=MM_, members=members, mlo=mlo, eps=eps, rows=np.arange(n_fit, n_fit + len(cons_m)),
                     pairs=cons_m)
-        cap_ = [c_ for c_ in cons_m if c_[0] < 0]
-        print(f'MFD monotonic: in every draw the whole MFD is non-increasing, each bin\'s total plus the MFD\'s fixed '
-              f'off-fault and sub-seismogenic rates (the partition at N5 {MM_["fixed_n5"]:.4g}, b {MM_["fixed_b"]:.4g}): '
-              f'{len(cons_m)} constraints between neighbouring 0.1 bins, M{cons_m[0][3]:.2f} to M{cons_m[-1][4]:.2f}; a bin may '
-              'exceed its lower neighbour by the fixed parts\' drop between them ('
-              + ', '.join(f'M{m1:.2f} {al / Rm[k1]:.2f}' for k, k1, al, _, m1 in cons_m if k >= 0 and k1 >= 0 and al > 0)
-              + ' of its target), none from where they end'
-              + ''.join(f'; M{m1:.2f}, the lowest bin, at most {al:.3e} per year ({al / Rm[k1]:.2f} of its target: the fixed '
-                        f'parts\' drop from M{m0:.2f})' for k, k1, al, m0, m1 in cap_))
+        ov_ = cons_m[:MM_['n_overall']]               # the whole MFD's constraints first, then the model bins' own
+        ru_ = cons_m[MM_['n_overall']:]
+        msg = []
+        if ov_:
+            cap_ = [c_ for c_ in ov_ if c_[0] < 0]
+            msg.append(f'the whole MFD non-increasing (MFD_MONO_OVERALL), each bin\'s total plus the MFD\'s fixed off-fault and '
+                       f'sub-seismogenic rates (the partition at N5 {MM_["fixed_n5"]:.4g}, b {MM_["fixed_b"]:.4g}): {len(ov_)} '
+                       f'constraints between neighbouring 0.1 bins, M{ov_[0][3]:.2f} to M{ov_[-1][4]:.2f}; a bin may exceed its '
+                       'lower neighbour by the fixed parts\' drop between them ('
+                       + ', '.join(f'M{m1:.2f} {al / Rm[k1]:.2f}' for k, k1, al, _, m1, _ in ov_ if k >= 0 and k1 >= 0 and al > 0)
+                       + ' of its target), none from where they end'
+                       + ''.join(f'; M{m1:.2f}, the lowest bin, at most {al:.3e} per year ({al / Rm[k1]:.2f} of its target: '
+                                 f'the fixed parts\' drop from M{m0:.2f})' for k, k1, al, m0, m1, _ in cap_))
+        if ru_:
+            rise_ = [c_ for c_ in ru_ if c_[5] != 1.0]
+            msg.append(f'the model\'s own bins non-increasing (MFD_MONO_RUPTURES): {len(ru_)} pairs of neighbouring bins, '
+                       f'M{ru_[0][3]:.2f} to M{ru_[-1][4]:.2f}, the upper at most the lower'
+                       + (f'; where the target rises ({", ".join(f"M{m1:.2f}" for _, _, _, _, m1, _ in rise_)}), at most '
+                          + ', '.join(f'{r_:.3f}' for *_, r_ in rise_) + ' times it' if rise_ else '; no target rises'))
+        print('MFD monotonic: in every draw ' + '; and '.join(msg))
     plate = None                                   # --plate-rate's constraint rows follow --mfd-monotonic's
     if a.plate_rate is not None:
         from plate_rate import describe_limits, describe_plate, parse_limits, plate_rows

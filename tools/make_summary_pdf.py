@@ -151,7 +151,7 @@ def main():
     band = cfg.get('band')
     positive = band == 'positive'                      # BAND = 'positive': every prediction above zero
     band = band if isinstance(band, (int, float)) and not isinstance(band, bool) else None   # the band's factor, or None
-    mono = bool(cfg.get('mfd_monotonic'))
+    mono = cfg.get('mfd_monotonic') or False           # 'overall', 'ruptures', 'both' (2026-12-01) or, before, True
     mtau = cfg.get('mfd_gr_tau')                       # MFD_GR_TAU (2026-11-18): the bins scored jointly about each draw's G-R curve
     msum = mtau == 'summary'                           # since 2026-11-27: MFD_GR's MFD scored by the model's own b and N5
     mtau = None if msum else mtau
@@ -345,6 +345,9 @@ def main():
     rise_cap = re.search(r'^\s*(\d\.\d\d)-\d\.\d\d -> \S+: the target rises .*?at most ([\d.]+) times the lower\'s '
                          r'\(the target difference plus ([\d.]+) sd', log0, re.M) if mono else None   # since 2026-11-03
     rise_cap = (rise_cap.group(1), float(rise_cap.group(2)), float(rise_cap.group(3))) if rise_cap else None
+    old_whole = mono is True and 'the whole MFD is non-increasing' in log0   # True from 2026-11-30 to 12-01: the whole MFD
+    mono_ov = mono in ('overall', 'both') or old_whole                       # MFD_MONO_OVERALL
+    mono_ru = mono in ('ruptures', 'both') or (mono is True and not old_whole)   # MFD_MONO_RUPTURES (MFD_MONOTONIC before 11-30)
     pr_txt = read(os.path.join(PR, 'plate_rate.txt')) if plate else ''
     plate_top = re.search(r'comes closest to the plate rate \(kept draws\' 97\.5%\):\s*strip\s+([+-]\d+) \(([\d.]+) E, '
                           r'([\d.]+) S\):.*?kept draws ([\d.]+)-([\d.]+); (\w[^,]*), (\w[^,]*?) [\d.]+', pr_txt, re.S)
@@ -861,9 +864,13 @@ def main():
                  ['BAND_SOFT', 'None' if not tau else f'{tau:g}',
                   f'each prediction within {dec(tau)} of its target at 1 sd (a soft band: a penalty on the log ratio of '
                   'prediction to target, beside the misfit)' if tau else 'no soft band']]) + [
-          ] + ([['MFD_MONOTONIC', str(mono), 'no magnitude bin\u2019s total above its lower neighbour\u2019s where the '
-                 'targets do not rise' + (f', and where they rise, the rise capped {rise_cap[2]:g} sd above the target '
-                                          'difference' if rise_cap else '') + ' (a hard constraint, gibbs.py --mfd-monotonic)']] if mono else []) + (
+          ] + ([['MFD_MONO_OVERALL', 'True', 'the whole MFD non-increasing: no magnitude bin\u2019s total plus the fixed '
+                 'off-fault and sub-seismogenic rates there above its lower neighbour\u2019s (a hard constraint, gibbs.py '
+                 '--mfd-monotonic overall)']] if mono_ov else []) + (
+          [['MFD_MONO_RUPTURES', 'True', 'no magnitude bin\u2019s total above its lower neighbour\u2019s where the '
+            'targets do not rise' + (f', and where they rise, the rise capped {rise_cap[2]:g} sd above the target '
+                                     'difference' if rise_cap else '') + ' (a hard constraint, gibbs.py --mfd-monotonic ruptures)']]
+           if mono_ru else []) + (
           [['REWEIGHT', repr(rwname or 'even-RMS'), 'each data group\u2019s weight on its log likelihood (the slip rates, the MFD, the paleo '
             'sites) adjusted over burn-in as OpenSHA\u2019s even-fit reweighting does, until every group\u2019s RMS misfit (its '
             'misfit over its expected value, square-rooted) is the same, then frozen for every chain (gibbs.py --group-weights '
@@ -1143,11 +1150,14 @@ def main():
             'independently, and the prior’s soft top on each bin takes its upper spread. Each bin’s share of the fit '
             'check is its own misfit’s mean and variance.'
             if mfdgr else '')
-         + ('<br/>• <b>A monotonic MFD.</b> Wherever a magnitude bin\u2019s target is not above the next lower bin\u2019s, its '
+         + ('<br/>• <b>A monotonic MFD, the whole of it.</b> In every model the whole MFD, each magnitude bin\u2019s total plus the '
+            'off-fault and sub-seismogenic rates NZSHM22\u2019s partition puts there, is non-increasing from M6.75 up, so a bin '
+            'may exceed the next lower one by the drop in those fixed parts between them.' if mono_ov else '')
+         + ('<br/>• <b>A monotonic MFD, the ruptures\u2019 own.</b> Wherever a magnitude bin\u2019s target is not above the next lower bin\u2019s, its '
             'total rate may not be either, in every model'
             + (f'; where a target rises (from the M{rise_cap[0]}\u2013{float(rise_cap[0]) + 0.1:.2f} bin to the next), the upper bin\u2019s total may be at '
                f'most {rise_cap[1]:.3f} times the lower\u2019s, a cap {rise_cap[2]:g} sd above the targets\u2019 own difference, as far as the other pairs\u2019 '
-               'limits sit above theirs (the median).' if rise_cap else '.') if mono else '')
+               'limits sit above theirs (the median).' if rise_cap else '.') if mono_ru else '')
          + (f'<br/>• <b>The bins jointly.</b> With MFD_GR_TAU the bins are not scored one by one: each chain draws a G-R curve, its b '
             'and its level (the N scaling times the magnitude-uncertainty factor) under the same priors MFD_GR\u2019s bin PDFs '
             'come from, drawn exactly given the bins each sweep, and the bins are scored about that curve (NZSHM22\u2019s '

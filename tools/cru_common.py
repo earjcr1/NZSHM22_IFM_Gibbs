@@ -931,64 +931,90 @@ def gr_run_draws(folder):
     return (np.concatenate(bs), np.concatenate(ls), tau) if bs else (None, None, None)
 
 
-def mfd_monotonic(P, block='MFD', lowest=6.8, width=0.1):
-    """--mfd-monotonic's constraints (gibbs.py, best_fit_as_fitted.py, dispersed_starts.py: all the same ones). Since
-    2026-11-30 (the user's request) the whole MFD each model implies is kept non-increasing, not the model's bins alone:
-    a bin's whole rate is the model's total in it plus the MFD's fixed parts there, the off-fault and sub-seismogenic
-    rates of NZSHM22's partition at the bins' central N5 and b (cleaning's mfd_fixed, per 0.1 bin). For every pair of
-    neighbouring 0.1 bins from the one below the lowest model bin up to the highest, total_j + f_j >= total_{j+1} + f_{j+1},
-    i.e. total_j - total_{j+1} + (f_j - f_{j+1}) >= 0, a bin with no model rate (below the lowest, or emptied by
-    cleaning) counting 0. So a model bin may exceed its lower neighbour by the drop in the fixed parts between them, and
-    the lowest bin is capped by the fixed parts' drop from the bin below it (the user's choice); a rise in the
-    supra-seismogenic targets needs no allowance (the whole MFD is a G-R). Constraints with no model bin, or only a lower
-    one and a drop of 0 or more, always hold and are left out.
-    Returns dict(rows, R, orig, lo (as magnitude_bins), members (each bin's ruptures), sig (each bin's uncertainty),
-    cons: [(k, k1, allow, m_lo, m_hi)] with k, k1 the lower and upper bins' positions in rows (-1: none) and allow =
-    f_j - f_{j+1} per year, so total_k - total_k1 + allow >= 0 (total_-1 = 0), or None without the fixed parts (a problem
-    cleaned before 2026-11-30); fixed_n5, fixed_b)."""
+def mfd_monotonic(P, block='MFD', lowest=6.8, width=0.1, mode='overall', rise_sd=0.89):
+    """--mfd-monotonic's constraints (gibbs.py, best_fit_as_fitted.py, dispersed_starts.py: all the same ones), in one of
+    two forms or both (2026-12-01, the user's MFD_MONO_OVERALL and MFD_MONO_RUPTURES):
+      'overall' (MFD_MONO_OVERALL; MFD_MONOTONIC from 2026-11-30): the whole MFD each model implies is kept
+          non-increasing, a bin's whole rate being the model's total in it plus the MFD's fixed parts there, the off-fault
+          and sub-seismogenic rates of NZSHM22's partition at the bins' central N5 and b (cleaning's mfd_fixed, per 0.1
+          bin). For every pair of neighbouring 0.1 bins from the one below the lowest model bin up to the highest,
+          total_j + f_j >= total_{j+1} + f_{j+1}, i.e. total_j - total_{j+1} + (f_j - f_{j+1}) >= 0, a bin with no model
+          rate (below the lowest, or emptied by cleaning) counting 0. So a model bin may exceed its lower neighbour by the
+          drop in the fixed parts between them, and the lowest bin is capped by the fixed parts' drop from the bin below it
+          (the user's choice). Constraints with no model bin, or only a lower one and a drop of 0 or more, always hold and
+          are left out.
+      'ruptures' (MFD_MONO_RUPTURES; MFD_MONOTONIC before 2026-11-30): the model's own bins (the rupture MFD) kept
+          non-increasing, the fixed parts left out: wherever a bin's target is not above its lower neighbour's, the upper
+          bin's total at most the lower's (rho = 1); where the target rises, at most rho times it, rho the ratio at the
+          lower bin's target of the target difference plus rise_sd sd of it (from the two bins' uncertainties; rise_sd < 0:
+          such pairs left free); a bin cleaning removed breaks the pair.
+      'both': the two sets together.
+    Returns dict(rows, R, orig, lo (as magnitude_bins), members (each bin's ruptures), sig (each bin's uncertainty), mode,
+    cons: [(k, k1, allow, m_lo, m_hi, rho)] with k, k1 the lower and upper bins' positions in rows (-1: none), so that
+    rho total_k - total_k1 + allow >= 0 (total_-1 = 0; allow per year, 0 for 'ruptures'; rho 1 for 'overall'), or None
+    for 'overall' or 'both' without the fixed parts (a problem cleaned before 2026-11-30); n_overall: how many of cons, at
+    the start, are the whole MFD's; fixed_n5, fixed_b)."""
     import scipy.sparse as sp_
+    mode = {True: 'overall', 'whole': 'overall'}.get(mode, mode)
+    if mode not in ('overall', 'ruptures', 'both'):
+        raise ValueError(f'MFD_MONOTONIC mode {mode!r}: use overall, ruptures or both')
     mrows, Rm, origm, mlo = magnitude_bins(P, block, lowest, width)
     Gb = sp_.csr_matrix(P['G'])[mrows]
     members = [Gb.indices[Gb.indptr[k]:Gb.indptr[k + 1]] for k in range(len(mrows))]
     sig_b = Rm / (P['d'][mrows] / P['row_scale'][mrows])    # each bin's uncertainty, as cleaning left it
-    if P.get('mfd_fixed') is None:                       # no fixed parts saved (a problem cleaned before 2026-11-30, or not
-        return dict(rows=mrows, R=Rm, orig=origm, lo=mlo, members=members, sig=sig_b, cons=None,   # from a rupture set):
-                    fixed_n5=None, fixed_b=None)         # the bins only; callers needing the constraints refuse
-    xf, ff = np.asarray(P['mfd_fixed_x'], float), np.asarray(P['mfd_fixed'], float)
-    gi = lambda m_: int(np.argmin(np.abs(xf - m_)))
-    pos = {gi(l_ + width / 2): k for k, l_ in enumerate(mlo)}   # grid bin -> position in rows
-    if any(abs(xf[g_] - (mlo[k] + width / 2)) > 1e-6 for g_, k in pos.items()):
-        raise ValueError('MFD_MONOTONIC: the bins are not the fixed parts\' 0.1 bins')
-    cons = []
-    for g_ in range(min(pos) - 1, max(pos)):
-        k, k1 = pos.get(g_, -1), pos.get(g_ + 1, -1)
-        allow = float(ff[g_] - ff[g_ + 1])
-        if k1 < 0 and (k < 0 or allow >= 0):
-            continue                                       # holds whatever the rates
-        cons.append((k, k1, allow, float(xf[g_]), float(xf[g_ + 1])))
-    return dict(rows=mrows, R=Rm, orig=origm, lo=mlo, members=members, sig=sig_b, cons=cons,
-                fixed_n5=P.get('mfd_fixed_n5'), fixed_b=P.get('mfd_fixed_b'))
+    out = dict(rows=mrows, R=Rm, orig=origm, lo=mlo, members=members, sig=sig_b, mode=mode, cons=[],
+               fixed_n5=P.get('mfd_fixed_n5'), fixed_b=P.get('mfd_fixed_b'))
+    if mode in ('overall', 'both'):
+        if P.get('mfd_fixed') is None:                   # no fixed parts saved (a problem cleaned before 2026-11-30, or not
+            out['cons'] = None                           # from a rupture set): callers needing the constraints refuse
+            return out
+        xf, ff = np.asarray(P['mfd_fixed_x'], float), np.asarray(P['mfd_fixed'], float)
+        gi = lambda m_: int(np.argmin(np.abs(xf - m_)))
+        pos = {gi(l_ + width / 2): k for k, l_ in enumerate(mlo)}   # grid bin -> position in rows
+        if any(abs(xf[g_] - (mlo[k] + width / 2)) > 1e-6 for g_, k in pos.items()):
+            raise ValueError('MFD_MONOTONIC: the bins are not the fixed parts\' 0.1 bins')
+        for g_ in range(min(pos) - 1, max(pos)):
+            k, k1 = pos.get(g_, -1), pos.get(g_ + 1, -1)
+            allow = float(ff[g_] - ff[g_ + 1])
+            if k1 < 0 and (k < 0 or allow >= 0):
+                continue                                   # holds whatever the rates
+            out['cons'].append((k, k1, allow, float(xf[g_]), float(xf[g_ + 1]), 1.0))
+    out['n_overall'] = len(out['cons'])                  # the whole MFD's constraints come first
+    if mode in ('ruptures', 'both'):
+        for k in range(len(mrows) - 1):
+            k1 = k + 1
+            if origm[k1] != origm[k] + 1:
+                continue                                   # a bin cleaning removed breaks the pair
+            if Rm[k1] <= Rm[k]:
+                rho = 1.0
+            elif rise_sd >= 0:
+                rho = float((Rm[k] + (Rm[k1] - Rm[k]) + rise_sd * np.hypot(sig_b[k], sig_b[k1])) / Rm[k])
+            else:
+                continue
+            out['cons'].append((k, k1, 0.0, float(mlo[k] + width / 2), float(mlo[k1] + width / 2), rho))
+    return out
 
 
 def mfd_monotonic_ok(MM, x, rtol=1e-9):
     """Whether rates x keep every --mfd-monotonic constraint (mfd_monotonic), and the bin totals."""
     tot = np.array([x[m].sum() for m in MM['members']])
     t_ = lambda k: tot[k] if k >= 0 else 0.0
-    return all(t_(k) - t_(k1) + a >= -rtol * max(t_(k), t_(k1), abs(a), 1e-300) for k, k1, a, _, _ in MM['cons']), tot
+    return all(r_ * t_(k) - t_(k1) + a >= -rtol * max(t_(k), t_(k1), abs(a), 1e-300) for k, k1, a, _, _, r_ in MM['cons']), tot
 
 
 def mfd_monotonic_repair(MM, x, shrink=1e-9):
     """Rates x scaled, bin by bin, until they keep every --mfd-monotonic constraint: each offending upper bin scaled down
-    to the most its lower neighbour and the fixed parts allow (a start's repair). Returns the number of scalings."""
+    to the most its lower neighbour (and, for the whole MFD, the fixed parts) allow (a start's repair). Returns the
+    number of scalings."""
     n_fix = 0
-    for _ in range(4 * len(MM['cons']) + 4):
+    for _ in range(8 * len(MM['cons']) + 4):
         tot = np.array([x[m].sum() for m in MM['members']])
         t_ = lambda k: tot[k] if k >= 0 else 0.0
-        bad = [(k, k1, a) for k, k1, a, _, _ in MM['cons'] if k1 >= 0 and t_(k) - t_(k1) + a < 0]
+        bad = [(k, k1, a, r_) for k, k1, a, _, _, r_ in MM['cons'] if k1 >= 0 and r_ * t_(k) - t_(k1) + a < 0]
         if not bad:
             break
-        k, k1, a = bad[0]
-        cap = max(t_(k) + a, 0.0)
+        k, k1, a, r_ = bad[0]
+        cap = max(r_ * t_(k) + a, 0.0)
         x[MM['members'][k1]] *= (cap / tot[k1]) * (1 - shrink) if tot[k1] > 0 else 0.0
         n_fix += 1
     return n_fix

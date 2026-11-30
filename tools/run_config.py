@@ -57,10 +57,14 @@ FIXED = ('SLIP_SECTIONS', 'RUPTURE_SET', 'CFM_RATE_LINKS', 'DOWN_THE_MIDDLE',
          'SLIP_BLOCK', 'BIN_BLOCK', 'MFD_UNCERTAINTY', 'DISPERSED_STARTS')
 # Retired from the notebook on 2026-11-27 (the user's request: to see whether the Alpine Fault's edge-versus-centre misfit
 # can be solved without them), their code kept in the scripts: the summed slip rates along cross-sections (SLIP_SUM, its
-# SLIP_SUM_L0 and CROSS_SECTIONS), the plate-rate cap (PLATE_RATE), the monotonic MFD (MFD_MONOTONIC) and the tapered slip
+# SLIP_SUM_L0 and CROSS_SECTIONS), the plate-rate cap (PLATE_RATE), the monotonic MFD (MFD_MONOTONIC; since 2026-12-01 MFD_MONO_OVERALL and MFD_MONO_RUPTURES) and the tapered slip
 # along ruptures (SLIP_ALONG_RUPTURE; uniform, the inputs'). Off here; an older notebook that still sets one keeps its value,
 # and run_nb.py may set them for tests (e.g. run_nb.py ... PLATE_RATE=True).
-RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE=False, MFD_MONOTONIC=False,
+RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE=False,
+               MFD_MONO_OVERALL=False,                 # the monotonic MFD in two forms (2026-12-01, the user's names): the whole
+               MFD_MONO_RUPTURES=False,                # MFD (bins + fixed off-fault/sub-seismogenic parts; MFD_MONOTONIC from
+                                                       # 2026-11-30) and the model's own bins (the rule before); either or both
+               MFD_MONOTONIC=False,                    # an older notebook's or run_nb.py's MFD_MONOTONIC=True: MFD_MONO_OVERALL
                SLIP_ALONG_RUPTURE='uniform',
                TRACE_JUMP_MAX=False,                   # out of the notebook and the docs since 2026-11-30 (the user's request):
                                                        # off; preliminaries.py --trace-jump-max (rupture_jumps.py) kept, run_nb.py
@@ -116,6 +120,16 @@ def derived_settings(g):
                  SLIP_BLOCK=SLIP_BLOCK, BIN_BLOCK=BIN_BLOCK, MFD_UNCERTAINTY=MFD_UNCERTAINTY)
     fixed['DISPERSED_STARTS'] = DISPERSED_STARTS
     fixed.update({k: ov.get(k, g.get(k, v)) for k, v in RETIRED.items()})   # retired from the notebook (2026-11-27)
+    for k in ('MFD_MONO_OVERALL', 'MFD_MONO_RUPTURES'):
+        if not isinstance(fixed[k], bool):
+            raise ValueError(f'{k} = {fixed[k]!r}: use True or False')
+    mm_ = fixed['MFD_MONOTONIC']                       # True (an older notebook's) or, once derived, the mode itself
+    if mm_ not in (True, False, None, 'overall', 'ruptures', 'both'):
+        raise ValueError(f'MFD_MONOTONIC = {mm_!r}: use MFD_MONO_OVERALL and MFD_MONO_RUPTURES (True or False)')
+    mo_ = fixed['MFD_MONO_OVERALL'] or mm_ in (True, 'overall', 'both')
+    mr_ = fixed['MFD_MONO_RUPTURES'] or mm_ in ('ruptures', 'both')
+    fixed['MFD_MONO_OVERALL'] = mo_                    # MFD_MONOTONIC: the mode gibbs.py --mfd-monotonic takes (2026-12-01),
+    fixed['MFD_MONOTONIC'] = 'both' if mo_ and mr_ else 'overall' if mo_ else 'ruptures' if mr_ else False   # or False
     fixed['MMIN'] = ov.get('MMIN', g.get('MMIN', 6.8))
     if 'REWEIGHT' in g:                                  # REWEIGHT (names since 2026-11-30, the user's): None, 'equal-count',
         rw_ = g['REWEIGHT']                              # 'even-RMS', 'even-MAD'; an older notebook's values read as them
@@ -159,7 +173,8 @@ def run_name(g, d):
             + f"{S['RUN_MINUTES']:g}min_floor{S['FLOOR']}"
             + (f"_misfit{S['MISFIT']}" if S['MISFIT'] != 'mixed' else
                f"_misfit_slip{S['MISFIT_SLIP']}_mfd{'pdf' if S['MFD_GR'] else S['MISFIT_MFD']}_paleo{S['MISFIT_PALEO']}")
-            + ('_mfdmonotonic' if S['MFD_MONOTONIC'] else '')
+            + ('_mfdmonotonic' if S['MFD_MONOTONIC'] in ('overall', 'both', True) else '')   # MFD_MONO_OVERALL
+            + ('_mfdmonorup' if S['MFD_MONOTONIC'] in ('ruptures', 'both') else '')          # MFD_MONO_RUPTURES (2026-12-01)
             + ('_dsrtapered' if S['SLIP_ALONG_RUPTURE'] == 'tapered' else '')
             + (f"_splitmerge{d['SPLIT_MERGE']}" if d.get('SPLIT_MERGE') else '')
             + (f"_mc{S['MOMENT_CONSTANT']:g}" if S.get('MOMENT_CONSTANT', 9.05) != 9.05 else '')

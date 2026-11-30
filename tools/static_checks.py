@@ -200,20 +200,25 @@ check(not re.findall(r'^SLIP_BAND = ', cells[0][1], re.M) and 'slip_band' not in
       'notebook: no SLIP_BAND since 2026-11-10; every slip-rate, paleo and MFD prediction kept above zero (gibbs.py '
       '--all-positive, Target.set_groups; the factor band, --band, --slip-band and --paleo-band, removed 2026-11-23), with the '
       'limits\' exact test (selftest_band) in both self-test sets and set_groups checked against set_positive and set_band')
-check(retired('MFD_MONOTONIC', False) and 'mfd_monotonic' in _cfg_keys
-      and any("a += ['--mfd-monotonic']" in c for c in [NBALL]) and not any('MFD_RISE_SD' in c for c in [NBALL])
-      and "'--mfd-monotonic'" in src['gibbs.py'] and 'mfd_rise_sd' not in src['gibbs.py'] and 'rise_sd' not in src['cru_common.py']
+check(retired('MFD_MONO_OVERALL', False) and retired('MFD_MONO_RUPTURES', False) and retired('MFD_MONOTONIC', False)
+      and 'mfd_monotonic' in _cfg_keys
+      and any("a += ['--mfd-monotonic', g['MFD_MONOTONIC']]" in c for c in [NBALL]) and not any('MFD_RISE_SD' in c for c in [NBALL])
+      and "'--mfd-monotonic', nargs='?', const='overall'" in src['gibbs.py'] and 'mfd_rise_sd' not in src['gibbs.py']
+      and "mode=a.mfd_monotonic" in src['gibbs.py'] and "if mode in ('ruptures', 'both'):" in src['cru_common.py']
+      and "fixed['MFD_MONOTONIC'] = 'both' if mo_ and mr_ else 'overall' if mo_ else 'ruptures' if mr_ else False" in src['run_config.py']
       and "'monotonicity')" in src['gibbs.py'].split('\ndef selftest_band')[1].split('\ndef ')[0]
       and "MFD allowance (upper <= lower +" in src['gibbs.py'].split('\ndef selftest_band')[1].split('\ndef ')[0]
       and '\ndef mfd_monotonic_repair(' in src['cru_common.py'] and 'mfd_fixed=None if mfd_fixed_info is None' in src['preliminaries.py']
       and "mfd_fixed=z['mfd_fixed']" in src['cru_common.py'] and "MM['cons'] is None" in open(f'{ROOT}/tools/best_fit_as_fitted.py').read(),
-      'MFD_MONOTONIC off, out of the notebook since 2026-11-27 (run_config.RETIRED, the user\'s request; before: on since the user\'s commit 90b520a, 2026-11-24; off by default from 2026-11-09, True from '
-      'November 10th, out of the notebook from November 4th), '
-      'recorded and passed to gibbs.py --mfd-monotonic; since 2026-11-30 (the user\'s request) the whole MFD is kept '
-      'non-increasing, the bins\' totals plus the fixed off-fault and sub-seismogenic parts that cleaning saves (mfd_fixed), '
-      'from the bin below the lowest (its cap, the user\'s choice) up, no rise allowance (--mfd-rise-sd gone); the same '
-      'constraints in gibbs.py, best_fit_as_fitted.py and dispersed_starts.py; exact tests in the band\'s self-test (flat, '
-      'capped rise, and the allowance)')
+      'MFD_MONO_OVERALL and MFD_MONO_RUPTURES (2026-12-01, the user\'s names) off, out of the notebook (run_config.RETIRED; '
+      'MFD_MONOTONIC, out of the notebook since 2026-11-27, read as MFD_MONO_OVERALL; before: on since the user\'s commit '
+      '90b520a, 2026-11-24; off by default from 2026-11-09, True from November 10th, out of the notebook from November 4th), '
+      'recorded as mfd_monotonic (overall, ruptures, both or False) and passed to gibbs.py --mfd-monotonic <mode>: overall keeps '
+      'the whole MFD non-increasing, the bins\' totals plus the fixed off-fault and sub-seismogenic parts that cleaning saves '
+      '(mfd_fixed), from the bin below the lowest (its cap, the user\'s choice) up; ruptures keeps the model\'s own bins '
+      'non-increasing (the rule before 2026-11-30, its capped rise where a target rises); both, the two; the same constraints '
+      'in gibbs.py, best_fit_as_fitted.py and dispersed_starts.py; exact tests in the band\'s self-test (flat, capped rise, '
+      'and the allowance)')
 check('\ndef check_bin_magnitudes(' in src['cru_common.py'] and 'check_bin_magnitudes(load_problem(args.out)' in src['preliminaries.py']
       and "raise SystemExit(f'magnitude bins: {e}')" in src['preliminaries.py'],
       'cleaning checks every bin row\'s ruptures against its edges by the rupture set\'s magnitudes (cru_common.check_bin_magnitudes) and stops if one lies outside')
@@ -697,7 +702,7 @@ for s_ in MODEL_SETTINGS:
 check(not _gaps, f'the {len(MODEL_SETTINGS)} model settings are each defined, recorded, in FIGURE_SETTINGS, in RUN_NAME, in the '
       'summary PDF and documented (the configuration cell\'s comment, REPORT.md, CLAUDE.md)' + (': ' + '; '.join(_gaps) if _gaps else ''))
 _pin = re.search(r'PIN=\((.*?)\)\s+#', open(f'{ROOT}/tools/run_quick_checks.sh').read(), re.S).group(1)
-_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONOTONIC', 'MFD_GR', 'REWEIGHT', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'MMIN', 'SLIP_SUM',
+_unpinned = [s_ for s_ in ('MISFIT_SLIP', 'MISFIT_MFD', 'MISFIT_PALEO', 'MFD_MONO_OVERALL', 'MFD_MONO_RUPTURES', 'MFD_GR', 'REWEIGHT', 'SLIP_ALONG_RUPTURE', 'PLATE_RATE', 'CFM_TIMEFRAME', 'CFM_TEMPLATE_RHO', 'CFM_RATE_LINKS', 'SEED', 'SLIP_RATE_FACTOR', 'CSEP_REGION', 'SPLIT_MERGE', 'MMIN', 'SLIP_SUM',
                             'DOWN_THE_MIDDLE', 'FLOOR', 'RUN_PLAN', 'TARGETS')
              if f'{s_}=' not in _pin]
 check(not _unpinned, 'run_quick_checks.sh pins every setting its reference values depend on'

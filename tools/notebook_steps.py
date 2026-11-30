@@ -45,7 +45,7 @@ def setup(g):
     num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
     _check(g['CROSS_SECTIONS'] in ('all', 'between'), 'CROSS_SECTIONS', g['CROSS_SECTIONS'],
            "use 'all' (all of New Zealand) or 'between' (only between the Alpine and Cook Strait edges)")
-    for n_ in ('SLIP_SUM', 'CFM_SLIPRATES', 'CFM_RATE_LINKS', 'CFM_TIMEFRAME', 'MFD_MONOTONIC', 'PLATE_RATE', 'MFD_GR',
+    for n_ in ('SLIP_SUM', 'CFM_SLIPRATES', 'CFM_RATE_LINKS', 'CFM_TIMEFRAME', 'MFD_MONO_OVERALL', 'MFD_MONO_RUPTURES', 'PLATE_RATE', 'MFD_GR',
                'DISPERSED_STARTS'):
         _check(isinstance(g[n_], bool), n_, g[n_], 'use True or False')
     _check(num(g['SLIP_SUM_L0']) and g['SLIP_SUM_L0'] > 0, 'SLIP_SUM_L0', g['SLIP_SUM_L0'], 'give a length in km above 0')
@@ -472,8 +472,8 @@ def _terms(gibbs=False):
         a += ['--mfd-misfit', g['MFD_MISFIT']]
     if g['SLIP_MISFIT'] != 'split':
         a += ['--slip-misfit', g['SLIP_MISFIT']] + ([] if gibbs else ['--slip-block', g['SLIP_BLOCK']])
-    if g['MFD_MONOTONIC']:
-        a += ['--mfd-monotonic']
+    if g['MFD_MONOTONIC']:                               # 'overall', 'ruptures' or 'both' (run_config, 2026-12-01)
+        a += ['--mfd-monotonic', g['MFD_MONOTONIC']]
     if gibbs and g['REWEIGHT']:                          # each data type's log likelihood weighted (the sampler only)
         a += ['--group-weights', REWEIGHT_GIBBS[g['REWEIGHT']]]   # equal, even, even-mad (run_config)
     if g['PLATE_RATE']:

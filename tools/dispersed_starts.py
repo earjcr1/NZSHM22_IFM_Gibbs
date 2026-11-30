@@ -192,8 +192,11 @@ def main():
         # a polished start the sampler would refuse (2026-11-24: a start drained to a total rate of 0, 127 rates on, stopped
         # a run's calibration): the sampler's own tests, with the rates below the slab floor off as it sets them, are that
         # every data row (the slip rates, the paleo sites, the bins) is predicted above zero and, with --mfd-monotonic, the
-        # whole MFD non-increasing (since 2026-11-30); a start that fails is redrawn from the prior and polished again
-        mono_ = mfd_monotonic(P, a.bins_block) if '--mfd-monotonic' in fit_args else None
+        # MFD non-increasing as it asks (the whole MFD, the model's own bins or both); a start that fails is redrawn from the prior and polished again
+        mono_mode = next((fit_args[i + 1] if i + 1 < len(fit_args) and fit_args[i + 1] in ('overall', 'ruptures', 'both')
+                          else 'overall') for i, f_ in enumerate(fit_args) if f_ == '--mfd-monotonic') \
+            if '--mfd-monotonic' in fit_args else None   # overall, ruptures or both (2026-12-01)
+        mono_ = mfd_monotonic(P, a.bins_block, mode=mono_mode) if mono_mode else None
         if mono_ is not None and mono_['cons'] is None:
             raise SystemExit('--mfd-monotonic needs the MFD\'s fixed parts, saved by cleaning since 2026-11-30: clean again')
 
@@ -204,8 +207,8 @@ def main():
             if mono_ is not None:
                 tot = np.array([xs[m].sum() for m in mono_['members']])
                 t_ = lambda k_: tot[k_] if k_ >= 0 else 0.0
-                broken = sum(1 for k_, k1_, al_, _, _ in mono_['cons']
-                             if t_(k_) - t_(k1_) + al_ < -1e-6 * max(t_(k_), t_(k1_), abs(al_), 1e-300))
+                broken = sum(1 for k_, k1_, al_, _, _, r_ in mono_['cons']
+                             if r_ * t_(k_) - t_(k1_) + al_ < -1e-6 * max(t_(k_), t_(k1_), abs(al_), 1e-300))
             return zero, broken
 
         attempt = [0] * a.chains
