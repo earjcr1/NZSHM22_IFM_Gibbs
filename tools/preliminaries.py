@@ -1038,12 +1038,13 @@ def main():
                  mmin=args.min_mag, bins_lowest=bins_lowest)
     say(f'   saved cleaned problem -> {args.out}   ({time.time() - t0:.1f}s)')
     from cru_common import removed_columns, removed_path, save_removed
-    f_rm = removed_path(args.out)                  # the removed ruptures on the kept rows, for the fit figures' references
+    f_rm = removed_path(args.out)                  # the filters' ruptures on the kept rows, for the fit figures' references
     try:                                           # (2026-11-30: NZSHM22's solution predicted from all of its ruptures)
-        G_rm, c_rm = removed_columns(A, G, keep_r, keep_c)
+        cols_rm = np.setdiff1d(new_f, np.union1d(info['pen_c'], info.get('soft_c', np.zeros(0, int))))   # the filters' alone
+        G_rm, c_rm = removed_columns(A, G, keep_r, keep_c, cols_rm)
         save_removed(f_rm, G_rm, c_rm)
-        say(f'   the {len(c_rm):,} removed ruptures on the kept rows ({G_rm.nnz:,} entries, scaled as the cleaned rows) '
-            f'-> {f_rm}, for the fit figures\' references')
+        say(f'   the {len(c_rm):,} ruptures the rupture filters removed, on the kept rows ({G_rm.nnz:,} entries, scaled as '
+            f'the cleaned rows) -> {f_rm}, for the fit figures\' references')
     except ValueError as e:
         if os.path.exists(f_rm):
             os.remove(f_rm)                        # never one from another cleaning

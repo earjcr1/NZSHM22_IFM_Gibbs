@@ -123,13 +123,15 @@ def removed_path(problem_path):
     return os.path.splitext(problem_path)[0] + '_removed.npz'
 
 
-def removed_columns(A, G, keep_rows, keep_cols):
-    """The columns cleaning removed, on the rows it kept (2026-11-30, the user's request: the fit figures' references,
-    such as NZSHM22's solution, predicted from all of their ruptures, not only those this run keeps). A is the matrix
+def removed_columns(A, G, keep_rows, keep_cols, cols):
+    """Columns cols that cleaning removed, on the rows it kept (2026-11-30, the user's request: the fit figures'
+    references, such as NZSHM22's solution, predicted from the ruptures the rupture filters (TURN_MAX, TRACE_JUMP_MAX)
+    removed as well as those this run keeps; not from those cleaning removes in any case, below the minimum magnitudes or
+    outside the CSEP region, as in every run's figures before). A is the matrix
     cleaning was given (preliminaries.clean) and G the cleaned problem as saved: each kept row of G is that row of A, on
     the kept columns, times one factor (row_scale and every other per-row weighting), found here as the ratio of their
     entries and checked to be one number per row. Returns (G_out: the kept rows x the removed columns, CSR, with each
-    row's factor; out_cols: the removed columns, in the inputs' numbering). Raises ValueError if the kept columns do not
+    row's factor; out_cols: cols, sorted, in the inputs' numbering). Raises ValueError if the kept columns do not
     have G's pattern or a row's ratio varies (a transformation that is not one factor per row)."""
     A = sp.csr_matrix(A)
     keep_rows, keep_cols = np.asarray(keep_rows, np.int64), np.asarray(keep_cols, np.int64)
@@ -152,7 +154,9 @@ def removed_columns(A, G, keep_rows, keep_cols):
         r_ = int(np.repeat(np.arange(nr), cnt)[np.argmax(dev)])
         raise ValueError(f"row {r_} (original row {keep_rows[r_]}) is not the inputs' row times one factor "
                          f'(ratios differ by up to {dev.max():.2g})')
-    out_cols = np.setdiff1d(np.arange(A.shape[1]), keep_cols)
+    out_cols = np.unique(np.asarray(cols, np.int64))
+    if np.isin(out_cols, keep_cols).any():
+        raise ValueError('some of the columns asked for are kept')
     G_out = sp.csr_matrix(sp.diags(s_) @ sp.csr_matrix(Ar[:, out_cols]))
     G_out.eliminate_zeros()
     return G_out, out_cols
@@ -1357,8 +1361,9 @@ def reference_rates(spec, P):
     when long (short_name; the tables keep the full path). Returns
     dict(m: its rates on the cleaned problem's ruptures, label, path, total: its total rate, removed and n_removed: its
     rate on the ruptures cleaning removed, and how many of them it puts rate on, note: a sentence on them, or '';
-    and, from the cleaned problem's _removed.npz (removed_columns; since 2026-11-30), those ruptures' rows: y_out, their
-    predictions on every cleaned row (add it to G @ m), G_out, out_cols and m_out (its rates on them), included True.
+    and, from the cleaned problem's _removed.npz (removed_columns; since 2026-11-30), the rows of the ruptures the rupture
+    filters removed (TURN_MAX, TRACE_JUMP_MAX; not those below the minimum magnitudes or outside the CSEP region): y_out,
+    their predictions on every cleaned row (add it to G @ m), G_out, out_cols and m_out (its rates on them), included True.
     Without one (problems cleaned before), y_out is 0 and the note says those ruptures are left out)."""
     path, label = spec, None
     if ':' in spec:
@@ -1379,15 +1384,20 @@ def reference_rates(spec, P):
     gone[P['keep_cols']] = False
     removed, n_removed = float(m_all[gone].sum()), int(np.count_nonzero(m_all[gone]))
     rm_ = load_removed(P)                               # the removed ruptures' rows, kept by cleaning (since 2026-11-30)
-    if rm_ is not None and not np.array_equal(rm_[1], np.flatnonzero(gone)):
-        raise SystemExit(f"{removed_path(P['path'])}: its removed ruptures are not the cleaned problem's")
+    if rm_ is not None and not gone[rm_[1]].all():
+        raise SystemExit(f"{removed_path(P['path'])}: its ruptures are not among those the cleaned problem removed")
     if rm_ is not None:                                 # their predictions, in the cleaned rows' units: G @ m + y_out
         G_out, out_cols = rm_
         m_out = m_all[out_cols]
         y_out = np.asarray(G_out @ m_out, np.float64)
-        note = (f'its rates on the {n_removed:,} ruptures cleaning removed ({removed:.3g} per year, '
-                f'{100 * removed / m_all.sum():.2g}% of its total) are included in these predictions (their rows from '
-                f'{os.path.basename(removed_path(P["path"]))})' if removed > 0 else '')
+        f_in, n_in = float(m_out.sum()), int(np.count_nonzero(m_out))
+        rest, n_rest = removed - f_in, n_removed - n_in
+        note = ((f'its rates on the {n_in:,} ruptures the rupture filters removed ({f_in:.3g} per year, '
+                 f'{100 * f_in / m_all.sum():.2g}% of its total) are included in these predictions (their rows from '
+                 f'{os.path.basename(removed_path(P["path"]))})' if f_in > 0 else '')
+                + ('; ' if f_in > 0 and rest > 0 else '')
+                + (f'its rates on the {n_rest:,} other ruptures cleaning removed (below the minimum magnitudes, outside the '
+                   f'CSEP region; {rest:.3g} per year, {100 * rest / m_all.sum():.2g}%) are not' if rest > 0 else ''))
     else:
         G_out, out_cols, m_out, y_out = None, np.zeros(0, np.int64), np.zeros(0), np.zeros(P['G'].shape[0])
         note = (f'its rates on the {n_removed:,} ruptures cleaning removed ({removed:.3g} per year, '

@@ -7,7 +7,8 @@ fit figures' references, such as NZSHM22's solution, predicted from all of their
 Rebuilds the inputs from the rupture set (rupture_set_inputs.build_inputs, with the run's bins, moment constant and
 smallest magnitude from its workflow_config.json and cleaned problem), checks that every kept row of the cleaned problem is
 that input row times one factor on the kept columns (cru_common.removed_columns), and writes RUN_DIR/cru_clean_removed.npz:
-the removed columns on the kept rows, each row times its factor, as preliminaries.py now writes it when cleaning. If the
+the columns of the ruptures the rupture filters removed (TURN_MAX, TRACE_JUMP_MAX; not those below the minimum magnitudes
+or outside the CSEP region) on the kept rows, each row times its factor, as preliminaries.py now writes it. If the
 check fails (a cleaning that is not one factor per row, or other inputs), nothing is written.
 """
 import argparse
@@ -42,8 +43,28 @@ def main():
     A, _, _ = build_inputs(rd, a.lowest_bin, a.bin_width, moment_c=P.get('moment_constant'), **kw)
     if A.shape[1] != P['raw_shape'][1]:
         raise SystemExit(f'the rupture set {rd} has {A.shape[1]} ruptures; the run\'s inputs had {P["raw_shape"][1]}')
+    # the ruptures the rupture filters removed (TURN_MAX, TRACE_JUMP_MAX), as preliminaries.py picks them: not those
+    # penalised (below the minimum magnitudes) or outside the CSEP region, which every run leaves out
+    n = A.shape[1]
+    bad = np.zeros(n, bool)
+    if P.get('turn_max') is not None:
+        from rupture_turns import max_turns
+        bad |= max_turns(rd)[0] > P['turn_max']
+    if P.get('trace_jump_max') is not None:
+        from rupture_jumps import max_jumps
+        bad |= max_jumps(rd)[0] > P['trace_jump_max']
+    Ao = A.tocoo()
+    pen = np.unique(Ao.col[np.abs(Ao.data) > 1e10])      # the penalty row's ruptures (preliminaries.clean's huge)
+    out = np.zeros(n, bool)
+    out[np.flatnonzero(bad)] = True
+    out[pen] = False
+    if P.get('csep_region'):
+        from csep_region import outside
+        out[np.flatnonzero(outside(rd)['rup'])] = False
+    out[np.asarray(P['keep_cols'])] = False
+    print(f'the rupture filters removed {int(out.sum()):,} ruptures that cleaning would otherwise keep')
     try:
-        G_out, out_cols = removed_columns(A, P['G'], P['keep_rows'], P['keep_cols'])
+        G_out, out_cols = removed_columns(A, P['G'], P['keep_rows'], P['keep_cols'], np.flatnonzero(out))
     except ValueError as e:
         raise SystemExit(f'not written: {e}')
     f = removed_path(prob)
