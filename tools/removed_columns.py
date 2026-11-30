@@ -48,8 +48,8 @@ def main():
     n = A.shape[1]
     bad = np.zeros(n, bool)
     if P.get('turn_max') is not None:
-        from rupture_turns import max_turns
-        bad |= max_turns(rd)[0] > P['turn_max']
+        from rupture_turns import turn_filter
+        bad |= turn_filter(rd, P['turn_max'])[0]
     if P.get('trace_jump_max') is not None:
         from rupture_jumps import max_jumps
         bad |= max_jumps(rd)[0] > P['trace_jump_max']
