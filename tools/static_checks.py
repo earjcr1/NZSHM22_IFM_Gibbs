@@ -127,9 +127,11 @@ check(re.findall(r'^SEED = (\S+)', cells[0][1], re.M) == ['None'] and 'replicate
       'each replicate\'s seed hashed from it, recorded in the configuration')
 check(bool(re.search(r"hyper_every = a\.hyper_every if a\.hyper_every is not None else \(1 if spike_mode else None\)", src['gibbs.py'])),
       'gibbs.py: --hyper-every defaults to 1 for spike-and-slab')
-check(argdefault(trees['gibbs.py'], '--slab') in (None, 'MISSING') and "a.prelim, a.slab, a.s_range" in src['gibbs.py'],
+check(argdefault(trees['gibbs.py'], '--slab') in (None, 'MISSING') and not re.search(r'\ba\.slab\b', src['gibbs.py'])
+      and 'gam' not in re.findall(r'typedef struct \{ int pk;[^;]*;', src['gibbs.py'])[0],
       'gibbs.py: the slab always log-uniform (--slab, the square-root slab, removed 2026-11-23, with the hierarchical prior\'s, '
-      'transfer moves\', --positive, --mfd-step-sd and the fixed internals\' options)')
+      'transfer moves\', --positive, --mfd-step-sd and the fixed internals\' options; their code, the slab\'s tilt and the '
+      'flat and hierarchical priors removed in stage 2, 2026-12-01)')
 _pl = src['run_plan.py']
 check(re.findall(r'^RUN_MINUTES = (\S+)', cells[0][1], re.M) == ['90'] and re.findall(r'^TARGETS = (\S+)', cells[0][1], re.M) == ["'production'"]
       and not re.search(r'^PRESETS? = ', cells[0][1], re.M) and "run_minutes=g['RUN_MINUTES'], targets=g['TARGETS']" in STEPS
@@ -614,7 +616,7 @@ check(not re.search(r'^SLIP_SUM_WEIGHTS = ', cells[0][1], re.M)
       "runs' commands repeat; recorded as slip_sum_weights, runs from before it read as 'extent' (cru_common, run_plan)")
 
 check("selftest_splitmerge('mfdterm')" in src['gibbs.py'] and 'int64_t *CNT, int64_t *SBST, const stctx *ST)' in src['gibbs.py']
-      and "T.ss is None or transfers):" in src['gibbs.py'],
+      and "T.ss is None):   # accepted" in src['gibbs.py'] and 'transfers' not in src['gibbs.py'],
       "split/merge moves score the MFD term (--mfd-gr-tau, --mfd-step-sd; splitmerge_run's ST, 2026-11-26; an error before), "
       "with its exact test selftest_splitmerge('mfdterm')")
 
@@ -751,6 +753,6 @@ md_def = [n.name for n in ast.walk(g) if isinstance(n, ast.FunctionDef) and n.na
 cc_def = [n.name for n in ast.walk(trees['cru_common.py']) if isinstance(n, ast.FunctionDef) and n.name == 'make_dirs']
 uses = sorted({f.name for f in ast.walk(g) if isinstance(f, ast.FunctionDef)
                for n in ast.walk(f) if isinstance(n, ast.Name) and n.id == 'make_dirs'})
-check(bool(md_imp) and not md_def and bool(cc_def), f'gibbs.py imports make_dirs from cru_common (line {md_imp[0].lineno if md_imp else "-"}), '
-      f'defines none itself; cru_common defines it; used in {uses}')
+check(not md_imp and not md_def and not uses, 'gibbs.py neither imports nor uses make_dirs (the transfer moves\' directions, '
+      'removed with them in stage 2, 2026-12-01; cru_common keeps the function)' + (f': imported, used in {uses}' if md_imp or uses else ''))
 print(f'\n{len(fails)} failures' + (':\n  ' + '\n  '.join(fails) if fails else ''))
