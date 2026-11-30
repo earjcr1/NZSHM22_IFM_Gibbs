@@ -119,7 +119,7 @@ def main():
             return float(m_.group(1)) if m_ else np.inf
         ref = min(refs, key=mfd_mult)                  # the one with the smallest MFD uncertainty (the user's choice,
         rr, lab = ref['m'], ref['label']               # 2026-11-26), else the first
-        yr = (Gs @ np.asarray(rr, float)) / sc
+        yr = (Gs @ np.asarray(rr, float) + ref['y_out'][rows]) / sc   # with its ruptures cleaning removed
         zr = np.full(len(rows), np.nan)
         if P.get('slip_pdf_key') is not None:
             from checkup import slip_cdf

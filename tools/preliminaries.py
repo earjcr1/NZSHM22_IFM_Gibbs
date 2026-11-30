@@ -1037,6 +1037,17 @@ def main():
                  junction_alpha=jc_rec['alpha'] if jc_rec else None, junction_base=jc_rec['base_ruptures'] if jc_rec else None,
                  mmin=args.min_mag, bins_lowest=bins_lowest)
     say(f'   saved cleaned problem -> {args.out}   ({time.time() - t0:.1f}s)')
+    from cru_common import removed_columns, removed_path, save_removed
+    f_rm = removed_path(args.out)                  # the removed ruptures on the kept rows, for the fit figures' references
+    try:                                           # (2026-11-30: NZSHM22's solution predicted from all of its ruptures)
+        G_rm, c_rm = removed_columns(A, G, keep_r, keep_c)
+        save_removed(f_rm, G_rm, c_rm)
+        say(f'   the {len(c_rm):,} removed ruptures on the kept rows ({G_rm.nnz:,} entries, scaled as the cleaned rows) '
+            f'-> {f_rm}, for the fit figures\' references')
+    except ValueError as e:
+        if os.path.exists(f_rm):
+            os.remove(f_rm)                        # never one from another cleaning
+        say(f'   the removed ruptures\' rows not kept ({e}): the fit figures\' references leave those ruptures out')
     say('   magnitude-bin rows, checked on the saved problem: ' + check_bin_rows(load_problem(args.out), args.bins_block))
     if args.bins_block in bnames:                  # the bins' edges against the ruptures' magnitudes, when a rupture set is at hand
         from cru_common import find_rupture_set, check_bin_magnitudes

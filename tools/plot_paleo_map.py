@@ -92,7 +92,7 @@ def main():
             m_ = re.search(r'MFD\s*σ\s*×\s*([0-9.]+)', str(r_['label']))
             return float(m_.group(1)) if m_ else np.inf
         ref = min(refs, key=mfd_mult)
-        ref_rate = (P['G'].tocsr()[rows] @ np.asarray(ref['m'], float)) / per_rate
+        ref_rate = (P['G'].tocsr()[rows] @ np.asarray(ref['m'], float) + ref['y_out'][rows]) / per_rate   # all its ruptures
         ref_z, lab = site_z(ref_rate, best, d, rsc, th), ref['label']
     feats = json.load(open(os.path.join(rd, 'fault_sections.geojson')))['features']
     loc = np.array([c['dataLocation'] for c in data], float)          # lat, lon

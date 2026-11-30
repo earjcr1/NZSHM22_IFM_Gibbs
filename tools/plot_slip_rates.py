@@ -213,7 +213,7 @@ def main():
     mm = 'model' if all(D['model'] for D in data) else 'mean model'   # single models (a best fit): no mean
     refs = reference_list(a.reference, P)                # other models' predictions, marked on every panel (up to two)
     for ref in refs:
-        yw = Gs @ ref['m']
+        yw = Gs @ ref['m'] + ref['y_out'][rows]           # with its rates on the ruptures cleaning removed
         y = yw / sc
         ys = np.bincount(sec, weights=y, minlength=S) / ks
         with np.errstate(divide='ignore', invalid='ignore'):

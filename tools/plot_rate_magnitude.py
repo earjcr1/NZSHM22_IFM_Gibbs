@@ -196,11 +196,11 @@ def main():
         if nz_rel is not None and not np.all(np.isfinite(nz_rel) & (nz_rel > 0) & np.isfinite(nz_R) & (nz_R > 0)):
             nz_rel = None
 
-    def bins_fit(m_):
+    def bins_fit(m_, y_extra=None):
         """The misfit over the bin rows as the likelihood scores them, (1 - b) x the Gaussian + b x
         (log10(total / R_j) / s_j)^2, and its two parts (cru_common.misfit_parts); with MFD_GR's PDFs, -2 ln of each bin's
         density in log rate, from its minimum (as text)."""
-        y_ = Gr[rows] @ m_
+        y_ = Gr[rows] @ m_ + (0.0 if y_extra is None else y_extra)   # y_extra: a reference's removed ruptures
         if mpdf:
             with np.errstate(divide='ignore'):
                 mis_ = sum(float(site_misfit(P['mfd_pdf_th'][r_], P['mfd_pdf_best'][r_], np.log(max(y_[k] * sd_pdf[k], 1e-300)), 'log'))
@@ -254,15 +254,16 @@ def main():
     mean_ = '' if single else 'mean '
     refs = reference_list(a.reference, P)            # other models' bin totals, marked on every panel (up to two)
     for ref in refs:
-        ref['tot'] = np.bincount(bin_of, weights=ref['m'], minlength=B)
-        ref['chi2'] = bins_fit(ref['m'])
+        y_rm = ref['y_out'][rows]                    # its rates on the ruptures cleaning removed, in the bin rows
+        ref['tot'] = np.bincount(bin_of, weights=ref['m'], minlength=B) + y_rm / coef
+        ref['chi2'] = bins_fit(ref['m'], y_rm)
     for D in data:                                   # MFD_GR_TAU: the bins' misfit as the run scored them, about the curve
         if D.get('gr') is not None:                  # of the draws' median b and level (the reference's about the same)
             gq_ = D['gr']
-            sj = lambda m_: float(gr_joint_misfit(P, rows, Gr[rows] @ m_, gq_['b_med'], gq_['l_med'], gq_['tau']))
+            sj = lambda m_, y_x=0.0: float(gr_joint_misfit(P, rows, Gr[rows] @ m_ + y_x, gq_['b_med'], gq_['l_med'], gq_['tau']))
             D['chi2'] = f'its misfit about the drawn G-R curves\' median (MFD_GR_TAU {gr_tau_label(gq_["tau"])}) {sj(D["m"]):.1f}'
             for ref in refs:
-                ref['chi2'] = f'its misfit about the same curve {sj(ref["m"]):.1f}'
+                ref['chi2'] = f'its misfit about the same curve {sj(ref["m"], ref["y_out"][rows]):.1f}'
     settings = figure_settings(a.config, a.problem, ' / '.join(D['model'] or 'posterior mean' for D in data))   # every
     # setting, whatever its value, so that every figure's table, and so its panels, have the same size
     if settings:
@@ -289,8 +290,8 @@ def main():
         if D['xs'] is not None:
             spread += f'; the x\'s: the {len(D["xs"])} kept draws\' bin totals (select_draws.py)'
         lines += ['', f'{D["label"]} ({D["path"]}): the {"model" if single else "mean model"}\'s misfit over the {B} '
-                  f'magnitude-bin rows, as the likelihood weights them ({mmode}), {misfit_text(D["chi2"])}; {D["pen"]:,} penalised ruptures '
-                  f'(rate 0 by construction) not shown; {spread}',
+                  f'magnitude-bin rows, as the likelihood weights them ({mmode}), {misfit_text(D["chi2"])}; {D["pen"]:,} ruptures removed in cleaning '
+                  f'(penalised, or left out by a filter: rate 0 here) not shown; {spread}',
                   f'{"bin":<11s} {"ruptures":>8s} {"target R_j":>11s} {"total" if single else "total of means":>14s} {"ratio":>6s} '
                   f'{"total: 16%":>11s} {"50%":>10s} {"84%":>10s} '
                   f'{"log10 rate: 10%" if single else "log10 mean: 10%":>16s} {"50%":>7s} {"90%":>7s} {"max":>7s} '
@@ -367,8 +368,9 @@ def main():
                             'edges)' if kx else '') + '. '
                          + ('Axes fixed by the targets and the best fit, the same for every model of these inputs. '
                             if fixed else '')
-                         + (f'{pens[0]:,} penalised ruptures (rate 0 by construction) are not shown.' if len(pens) == 1 else
-                            'Penalised ruptures (rate 0 by construction) are not shown.'), int(15.5 * fig_w), break_on_hyphens=False)
+                         + (f'{pens[0]:,} ruptures removed in cleaning (penalised, or left out by a filter: rate 0 here) are not '
+                            'shown.' if len(pens) == 1 else
+                            'Ruptures removed in cleaning (penalised, or left out by a filter: rate 0 here) are not shown.'), int(15.5 * fig_w), break_on_hyphens=False)
     n_h = 5 + int(bars) + int(kx) + len(refs) + int(any_low) + int(any(D.get('gr') is not None for D in data))
     lc = n_h if n_h <= 4 else 2 if k_panels == 1 else 3          # columns: two under a single panel
     more = 0.168 * max(1, foot.count('\n'))           # room for the footnote, two lines at least, in inches

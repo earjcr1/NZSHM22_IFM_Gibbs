@@ -330,7 +330,7 @@ def main():
     nK, ons = (0, None) if Xk is None else (K.shape[0], [])
     refs = reference_list(a.reference, P)                # other models' column means, beside the posterior's (up to two)
     for ref in refs:
-        ref['ys'] = ((Gs @ ref['m']) / scale) @ avg
+        ref['ys'] = ((Gs @ ref['m'] + ref['y_out'][rows]) / scale) @ avg   # with its ruptures cleaning removed
         ref['ls'] = '-' if ref['k'] == 0 else (0, (3, 1.5))   # its outline in the rupture figures
     tags = []                                            # each reference in the panels' titles: its label, or its start
     for ref in refs:
@@ -533,7 +533,14 @@ def main():
             ons.append(tuple(np.concatenate(v) for v in zip(*got)))
     del K
     on_v = [o[2] for o in ons if len(o[2])] if ons is not None else []
-    sets = [[m[i] for i in idx]] + [[ref['m'][i] for i in idx] for ref in refs]
+    for ref in refs:                                     # each reference's ruptures cleaning removed that cross each column
+        if ref['G_out'] is not None:                     # (cru_common.removed_columns), their positions in its out_cols
+            Bo = crossings((ref['G_out'][rows] != 0).astype(np.float64).tocsr(), groups)
+            ref['idx_out'] = [Bo.indices[Bo.indptr[g]:Bo.indptr[g + 1]] for g in pick]
+        else:
+            ref['idx_out'] = [np.zeros(0, np.int64) for g in pick]
+    sets = [[m[i] for i in idx]] + [[np.concatenate([ref['m'][i], ref['m_out'][io]]) for i, io in zip(idx, ref['idx_out'])]
+                                    for ref in refs]
     low = np.concatenate([r[r > 0] for r in sets[0]] + [[v.min()] for v in on_v])   # the axis starts at the smallest
     high = np.concatenate([low] + [r[r > 0] for rs in sets[1:] for r in rs] + [[v.max()] for v in on_v])
     h_lo, h_hi = np.floor(2 * np.log10(low.min())) / 2, np.ceil(2 * np.log10(high.max())) / 2
@@ -555,7 +562,9 @@ def main():
               f'{unit}\'s event rate, and "90% from" how many of the largest make up 90% of it']
     for ref in refs:
         lines2.append(f'reference{"" if len(refs) == 1 else " " + str(ref["k"] + 1)}: {ref["label"]} ({ref["path"]}), its '
-                      f'rates of the same ruptures: "below axis" counts those under 10^{h_lo:g}, 0 included')
+                      f'rates of the same ruptures' + (f' and of the {sum(len(io) for io in ref["idx_out"]):,} crossings by '
+                      'ruptures cleaning removed' if ref['included'] else '') + f': "below axis" counts those under '
+                      f'10^{h_lo:g}, 0 included')
     rn = lambda r_: 'ref' if len(refs) == 1 else f'ref{r_["k"] + 1}'
     rc = ''.join(f' {rn(r_) + " total":>10s} {rn(r_) + " 90%":>8s} {rn(r_) + " largest":>11s} {"below axis":>10s} '
                  f'{rn(r_) + " at 0":>8s}' for r_ in refs)
@@ -720,9 +729,16 @@ def main():
     slot = np.round((mlo - mlo[0]) / mw).astype(int)     # the bins on a regular grid (a bin cleaning removed: a gap)
     edges = mlo[0] + mw * np.arange(slot[-1] + 2)
 
-    def by_magnitude(i, r):
-        """The rates r of ruptures i summed by magnitude bin, on the grid of edges (ruptures in no bin row left out)."""
-        b_ = binof[i]
+    for ref in refs:                                     # the bins of each reference's removed ruptures, from their bin rows
+        ref['binof_out'] = np.full(len(ref['out_cols']), -1)
+        if ref['G_out'] is not None:
+            for j, r in enumerate(mrows):
+                ref['binof_out'][ref['G_out'].indices[ref['G_out'].indptr[r]:ref['G_out'].indptr[r + 1]]] = j
+
+    def by_magnitude(i, r, bo=None):
+        """The rates r of ruptures i (or of ruptures in bins bo) summed by magnitude bin, on the grid of edges (ruptures in
+        no bin row left out)."""
+        b_ = binof[i] if bo is None else bo
         return np.bincount(slot[b_[b_ >= 0]], weights=r[b_ >= 0], minlength=len(edges) - 1)
 
     def sci(v):
@@ -734,7 +750,9 @@ def main():
             e += 1
         return f'${v / 10 ** e:.1f}\\times10^{{{e}}}$'
 
-    mfd = [[by_magnitude(i, r) for i, r in zip(idx, rs)] for rs in sets]   # the posterior means', then the reference's
+    mfd = [[by_magnitude(i, r) for i, r in zip(idx, sets[0])]] + [   # the posterior means', then each reference's (with
+        [by_magnitude(None, r, np.concatenate([binof[i], ref['binof_out'][io]]))   # its ruptures cleaning removed)
+         for i, io, r in zip(idx, ref['idx_out'], rs)] for ref, rs in zip(refs, sets[1:])]
     spans = []                                           # each column's ruptures' magnitudes, as a range of bins
     for i in idx:
         b_ = np.unique(binof[i][binof[i] >= 0])
@@ -747,7 +765,8 @@ def main():
               f'{unit}\'s event rate']
     for ref in refs:
         lines3.append(f'reference{"" if len(refs) == 1 else " " + str(ref["k"] + 1)}: {ref["label"]} ({ref["path"]}), its '
-                      'rates of the same ruptures summed the same way')
+                      'rates of the same ruptures' + (' and of those cleaning removed' if ref['included'] else '')
+                      + ' summed the same way')
     if unbinned:
         lines3.append(f'{unbinned} of the ruptures counted are in no bin row, so in no bin')
     rc = (f' {"ref events":>10s}' if len(refs) == 1 else

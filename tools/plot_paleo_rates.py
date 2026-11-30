@@ -238,7 +238,7 @@ def main():
                 if TH is not None else '')
     refs = reference_list(a.reference, P)                # other models' predictions, marked on every panel (up to two)
     for ref in refs:
-        yw = Gp @ ref['m']
+        yw = Gp @ ref['m'] + ref['y_out'][rows]           # with its rates on the ruptures cleaning removed
         r = yw / sc - t
         ref.update(y=yw / sc, chi2=paleo_fit(yw), in1=float(np.mean(np.abs(r / u) <= 1)),
                    in2=float(np.mean(np.abs(r / u) <= 2)), q=np.percentile(yw / sc / t, [5, 50, 95]))
