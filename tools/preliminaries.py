@@ -603,7 +603,7 @@ def main():
     if jc_rec and jc_rec.get('kind') == 'turn_pieces':   # turn_pieces.py (2026-12-01): the flagged ruptures' pieces added
         say(f'== turn pieces (turn_pieces.py): {jc_rec["added"]:,} ruptures added after the original {jc_rec["base_ruptures"]:,}, '
             f'the parts of the {jc_rec["flagged"]:,} ruptures turning over {jc_rec["limit"]:g} degrees cut at their chokepoints '
-            f'(turns over {jc_rec["limit"]:g}, jumps over {jc_rec["jmax"]:g} km; M >= {jc_rec["mmin"]:g}, each through the turn '
+            f'(turns over {jc_rec["limit"]:g}, jumps over {jc_rec["jmax"]:g} km' + ('' if jc_rec.get('mmin') is None else f'; M >= {jc_rec["mmin"]:g}') + ', each through the turn '
             'filter itself); the sections\' minimum magnitudes from the original ruptures'
             + ('' if args.turn_max == jc_rec['limit'] else f'; WARNING: TURN_MAX is {args.turn_max}, not the set\'s '
                f'{jc_rec["limit"]:g}, so the flagged originals are not all removed'))

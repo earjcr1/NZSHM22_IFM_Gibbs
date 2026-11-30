@@ -4,15 +4,16 @@
 its own, so that the final set is all the unique ruptures out of that: the flagged ruptures themselves are still
 discarded (cleaning's TURN_MAX removes them), but their pieces and the pieces' parts stay.
 
-    python turn_pieces.py RUPTURE_DIR --out DIR [--limit 150] [--jmax 15] [--mmin 6.8] [--workers 8]
+    python turn_pieces.py RUPTURE_DIR --out DIR [--limit 150] [--jmax 15] [--mmin M] [--workers 8]
 
 The rules (the user's choices, 2026-12-01):
   - chokepoints: in each flagged rupture's listed order (indices.csv), every transition whose turn exceeds the limit
     (rupture_turns.max_turns' test 1: the turn between the subsections' directions and, for a jump over JAZ (5 km), the
     turns onto and off it), and every jump between faults longer than jmax (15 km, in 3D from end edge to end edge);
   - the pieces: the runs between chokepoints; their parts: every run of consecutive subsections of a piece, from one
-    subsection to the whole piece, in the piece's listed order; those already in the set (the same subsections) or
-    below mmin (MMIN, 6.8) are left out, each new one kept once;
+    subsection to the whole piece, in the piece's listed order; those already in the set (the same subsections) are
+    left out, each new one kept once; no magnitude floor by default (the user, 2026-12-01: cleaning's MMIN removes what
+    lies below it at run time; --mmin M leaves parts below M out here);
   - the new ruptures go through the turn filter themselves (tests 1-3 at the limit) and those it leaves out are dropped.
 
 The output, DIR: the rupture set's files with the new ruptures after the original ones (whose indices are unchanged), by
@@ -35,7 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 MARKER = 'turn_pieces.json'
 
 
-def candidates(rupture_dir, limit=150.0, jmax=15.0, mmin=6.8, bad=None, G_=None, workers=None, say=print):
+def candidates(rupture_dir, limit=150.0, jmax=15.0, mmin=None, bad=None, G_=None, workers=None, say=print):
     """The new ruptures before the turn filter's own test: a list of subsection arrays (in listed order), with the
     record's counts. bad: the flagged ruptures (turn_filter's mask), computed if None."""
     import rupture_turns as rt
@@ -71,18 +72,18 @@ def candidates(rupture_dir, limit=150.0, jmax=15.0, mmin=6.8, bad=None, G_=None,
         H.append(hh[i, j]); A.append(aa[i, j]); src.append(np.c_[np.full(len(i), k), i, j])
     H, A, src = np.concatenate(H), np.concatenate(A), np.concatenate(src)
     n_win = len(H)
-    keep = (a_ * np.log10(A) + b_ >= mmin) & ~np.isin(H, existing)
+    keep = ~np.isin(H, existing) if mmin is None else (a_ * np.log10(A) + b_ >= mmin) & ~np.isin(H, existing)
     H, src = H[keep], src[keep]
     _, first = np.unique(H, return_index=True)
     plist = list(pieces.values())
     new = [plist[k][i:j].copy() for k, i, j in src[np.sort(first)]]
     say(f'   {int(bad.sum()):,} flagged ruptures cut at {int(cut.sum()):,} chokepoints into {len(pieces):,} unique pieces; '
-        f'{n_win:,} parts, {len(new):,} new (not in the set, M >= {mmin:g})')
+        f'{n_win:,} parts, {len(new):,} new (not in the set' + ('' if mmin is None else f', M >= {mmin:g}') + ')')
     return new, dict(flagged=int(bad.sum()), chokepoints=int(cut.sum()), pieces=len(pieces), parts=int(n_win),
                      candidates=len(new))
 
 
-def make(rupture_dir, out, limit=150.0, jmax=15.0, mmin=6.8, workers=None, bad=None, say=print):
+def make(rupture_dir, out, limit=150.0, jmax=15.0, mmin=None, workers=None, bad=None, say=print):
     """Write the augmented rupture set to out (see the module's description); returns its record."""
     import rupture_turns as rt
     from junction_cuts import marker, set_geometry, write_augmented
@@ -104,18 +105,19 @@ def make(rupture_dir, out, limit=150.0, jmax=15.0, mmin=6.8, workers=None, bad=N
         write_augmented(rupture_dir, out, new, G_)
     mags = G_['a'] * np.log10(np.array([G_['Akm'][s].sum() for s in new])) + G_['b']
     rec.update(kind='turn_pieces', source=os.path.abspath(rupture_dir), limit=float(limit), jmax=float(jmax),
-               jaz=float(rt.JAZ), mmin=float(mmin), base_ruptures=int(n), added=len(new),
+               jaz=float(rt.JAZ), mmin=None if mmin is None else float(mmin), base_ruptures=int(n), added=len(new),
                dropped_by_turn_filter=int(len(out_new)), made=time.strftime('%Y-%m-%d %H:%M'),
                rules='chokepoints: listed-order turns over limit (legs over jaz included) and jumps between faults over '
-                     'jmax (3D, end edge to end edge); parts: every contiguous run of a piece; new ones only, M >= mmin; '
+                     'jmax (3D, end edge to end edge); parts: every contiguous run of a piece; new ones only, M >= mmin if set; '
                      'then the turn filter at limit')
     json.dump(rec, open(os.path.join(out, MARKER), 'w'), indent=1)
     hist = ', '.join(f'M{m0:.1f} {int(((mags >= m0) & (mags < m0 + 0.1)).sum())}'
-                     for m0 in np.round(np.arange(np.floor(mmin * 10) / 10, 9.0, 0.1), 1) if ((mags >= m0) & (mags < m0 + 0.1)).any())
+                     for m0 in np.round(np.arange(np.floor((mags.min() if mmin is None else mmin) * 10) / 10, 9.0, 0.1), 1)
+                     if ((mags >= m0) & (mags < m0 + 0.1)).any())
     lines = [f'turn pieces: {os.path.abspath(rupture_dir)} -> {os.path.abspath(out)} ({time.time() - t0:.0f}s)',
              f'   {rec["flagged"]:,} ruptures over {limit:g} degrees; {rec["chokepoints"]:,} chokepoints (turns over {limit:g}, jumps '
              f'over {jmax:g} km); {rec["pieces"]:,} unique pieces, {rec["parts"]:,} parts',
-             f'   {rec["candidates"]:,} new parts (M >= {mmin:g}); {len(out_new):,} left out by the turn filter; {len(new):,} '
+             f'   {rec["candidates"]:,} new parts' + ('' if mmin is None else f' (M >= {mmin:g})') + f'; {len(out_new):,} left out by the turn filter; {len(new):,} '
              f'added after the original {n:,}: {hist}']
     open(os.path.join(out, 'turn_pieces_report.txt'), 'w').write('\n'.join(lines) + '\n')
     for ln in lines:
@@ -130,7 +132,8 @@ def main():
     ap.add_argument('--out', required=True, help='the augmented rupture set\'s folder (written)')
     ap.add_argument('--limit', type=float, default=150.0, help='TURN_MAX, degrees (default 150)')
     ap.add_argument('--jmax', type=float, default=15.0, help='also cut at jumps between faults over this, km in 3D (default 15)')
-    ap.add_argument('--mmin', type=float, default=6.8, help='leave out parts below this magnitude (default 6.8, MMIN)')
+    ap.add_argument('--mmin', type=float, default=None, help='leave out parts below this magnitude (default: none; cleaning\'s '
+                    'MMIN removes them at run time)')
     ap.add_argument('--workers', type=int, default=None, help='the turn filter\'s processes (default min(8, CPUs))')
     ap.add_argument('--flagged', default=None, help='an .npz with the original set\'s turn-filter mask as "bad" (saves '
                     'running the filter on it; checked against the augmented set\'s)')
