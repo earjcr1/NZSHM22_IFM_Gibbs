@@ -81,18 +81,6 @@ def load_cfm(path):
     return _apply_fixes(out, path)
 
 
-def load_cfm_steps(path):
-    """Each fault's rounding step (mm/yr): the finest of its SR_pref, SR_min and SR_max as written, 10^-(decimal places)
-    of the shortest form of each (neither the CSV nor the spreadsheet keeps trailing zeros, so a '2' beside 1.5 and 2.8
-    is taken as given to 0.1, the fault's numbers being set at one precision)."""
-    dec = lambda v: len(v.split('.')[1]) if '.' in v else 0
-    out = {}
-    with open(path, encoding='utf-8-sig', newline='') as f:
-        for row in csv.DictReader(f):
-            out[row['Name'].strip()] = min(10.0 ** -dec(str(row[k]).strip()) for k in ('SR_pref', 'SR_min', 'SR_max'))
-    return _apply_fixes(out, path)
-
-
 def load_rate_sources(path):
     """The faults whose CFM slip rate is their own or borrowed, not a template (data/cfm_rate_sources.csv: Name, kind
     ('own sites', 'own measurement' or 'borrowed'), source (the fault a borrowed rate comes from), evidence): name ->
@@ -390,35 +378,30 @@ def inputs_slip(A, d, rupture_dir, moment_c=None):
     return dict(sub=sub, ns=ns, Ar=Ar, sig_old=sig_old, f=f_ref, m=m_ref, sd0=sd0)
 
 
-def load_timeframe(path, shape='fit', nsig=NSIG_DEFAULT):
+def load_timeframe(path, nsig=NSIG_DEFAULT):
     """--cfm-timeframe: timeframe_sliprates.py's table, by fault name -> (centre, lower end, upper end) in mm/yr, which
-    rebuild takes as SR_pref, SR_min and SR_max (the ends nsig sds from the centre). shape 'fit' (--cfm-timeframe-shape,
-    the default since 2026-11-09): the split normal fitted to each corrected distribution's 16%, 50% and 84% points
-    (sn_centre, centre - nsig sn_sd_lo, centre + nsig sn_sd_hi; the lower end may be below 0); 'ends' (before): the
-    corrected distribution's mode, 2.5% and 97.5% points."""
-    if shape not in ('fit', 'ends'):
-        raise ValueError(f'--cfm-timeframe-shape {shape}: use fit or ends')
+    rebuild takes as SR_pref, SR_min and SR_max (the ends nsig sds from the centre): the split normal fitted to each
+    corrected distribution's 16%, 50% and 84% points (sn_centre, centre - nsig sn_sd_lo, centre + nsig sn_sd_hi; the
+    lower end may be below 0). (The 'ends' shape, the distribution's mode and 2.5% and 97.5% points, went in stage 2 of
+    the option removals.)"""
     out = {}
     with open(path, encoding='utf-8-sig', newline='') as f:
         for row in csv.DictReader(f):
-            if shape == 'ends':
-                out[row['Name'].strip()] = (float(row['mode']), float(row['q025']), float(row['q975']))
-            elif 'sn_centre' not in row:
-                raise ValueError(f'{path} has no fitted split normals (sn_centre ...): rerun timeframe_sliprates.py, or '
-                                 'give --cfm-timeframe-shape ends')
+            if 'sn_centre' not in row:
+                raise ValueError(f'{path} has no fitted split normals (sn_centre ...): rerun timeframe_sliprates.py')
             else:
                 c, lo, hi = float(row['sn_centre']), float(row['sn_sd_lo']), float(row['sn_sd_hi'])
                 out[row['Name'].strip()] = (c, c - nsig * lo, c + nsig * hi)
     return _apply_fixes(out, path)                 # a fixed fault takes its source's corrected distribution too
 
 
-def rebuild(A, d, rupture_dir, cfm_csv, nsig=NSIG_DEFAULT, srf=None, pref_as='mode', rounding=False,
-            timeframe=None, timeframe_shape='fit', moment_c=None):
+def rebuild(A, d, rupture_dir, cfm_csv, nsig=NSIG_DEFAULT, srf=None, timeframe=None, moment_c=None):
     """The inputs' slip-rate rows (raw rows 0 .. subsections - 1) rebuilt from the CFM, each split normal scaled as a whole
     by srf (default: the inputs' own factor, 0.8). timeframe (--cfm-timeframe): timeframe_sliprates.py's table, whose
     mode, 2.5% and 97.5% points of each fault's timeframe-corrected slip rate take the places of SR_pref, SR_min and SR_max
-    (with factor 1, no rounding, the mode as the mode); with timeframe_shape 'fit' (the default), each fault's split
-    normal fitted to the corrected distribution's 16%, 50% and 84% points instead (load_timeframe). Returns (A, d with those rows rebuilt, L2 and H2 per raw row: the
+    (with factor 1, no rounding, the mode as the mode): each fault's split normal fitted to the corrected distribution's
+    16%, 50% and 84% points (load_timeframe). SR_pref is always the mode, the CFM's numbers taken as given (the median
+    and rounding options went in stage 2 of the option removals). Returns (A, d with those rows rebuilt, L2 and H2 per raw row: the
     split misfit's weights below and above each target, 1 on every other row, a per-subsection table, report lines)."""
     if not nsig > 0:
         raise ValueError('--cfm-sigmas must be positive')
@@ -432,16 +415,13 @@ def rebuild(A, d, rupture_dir, cfm_csv, nsig=NSIG_DEFAULT, srf=None, pref_as='mo
         raise ValueError(f'{len(miss)} parent faults of the rupture set are not in {cfm_csv} by name: '
                          + ', '.join(miss[:10]) + (' ...' if len(miss) > 10 else ''))
     if timeframe is not None:
-        if rounding or pref_as != 'mode':
-            raise ValueError('--cfm-timeframe takes its own modes and 95% points: give it without --cfm-rounding and '
-                             '--cfm-pref median')
-        tf = load_timeframe(timeframe, timeframe_shape, nsig)
+        tf = load_timeframe(timeframe, nsig)
         miss = sorted({p for p in sub['parent'] if p not in tf})
         if miss:
             raise ValueError(f'{len(miss)} parent faults of the rupture set are not in {timeframe}: ' + ', '.join(miss[:10]))
         cfm = tf
     pref, smin, smax = (np.array([cfm[p][t] for p in sub['parent']]) for t in range(3))
-    neg = (smin < 0) & (timeframe is None or timeframe_shape != 'fit')      # a fitted split normal's lower end may be < 0
+    neg = (smin < 0) & (timeframe is None)                               # a fitted split normal's lower end may be < 0
     if (smin > pref).any() or (smax < pref).any() or neg.any():
         bad = sorted({sub['parent'][j] for j in np.flatnonzero((smin > pref) | (smax < pref) | neg)})
         raise ValueError(f'{cfm_csv}: SR_min <= SR_pref <= SR_max (and SR_min >= 0) fails for ' + ', '.join(bad))
@@ -454,30 +434,7 @@ def rebuild(A, d, rupture_dir, cfm_csv, nsig=NSIG_DEFAULT, srf=None, pref_as='mo
     if (s_lo <= 0).any() or (s_hi <= 0).any():
         bad = sorted({sub['parent'][j] for j in np.flatnonzero((s_lo <= 0) | (s_hi <= 0))})
         raise ValueError(f'{cfm_csv}: a slip rate of 0 with no range gives no uncertainty: ' + ', '.join(bad))
-    widen = np.ones(ns)
-    qstep = np.zeros(ns)
-    if rounding:                      # --cfm-rounding: each number known to half its fault's step q (uniform, variance
-        steps = load_cfm_steps(cfm_csv)   # q^2/12): the mode's, f^2 q^2/12, on both sides; each width's, a difference of two
-        qstep = np.array([steps[p] for p in sub['parent']]) * 1e-3     # rounded numbers, c^2 2 q^2/12 (c each side's sd
-        cc = f / nsig                                                   # per unit of width); added in quadrature
-        add = qstep ** 2 * (f ** 2 + 2.0 * cc ** 2) / 12.0
-        w_lo, w_hi = np.sqrt(s_lo ** 2 + add), np.sqrt(s_hi ** 2 + add)
-        widen = np.maximum(w_lo / s_lo, w_hi / s_hi)
-        s_lo, s_hi = w_lo, w_hi
     s_ref = 0.5 * (s_lo + s_hi)
-    fallback = np.zeros(ns, bool)
-    if pref_as == 'median':           # --cfm-pref median: SR_pref the median, each side's sd as above, the mode moved
-        from scipy.stats import norm
-        a = s_lo / (s_lo + s_hi)      # the split normal's mass below its mode
-        with np.errstate(invalid='ignore', divide='ignore'):
-            up = s_hi * norm.ppf(0.5 + (0.5 - a) / (2.0 * (1.0 - a)))      # median - mode, the long side above
-            dn = s_lo * norm.ppf(1.0 - 1.0 / (4.0 * a))                     # mode - median, the long side below
-        shift = np.where(a < 0.5, up, np.where(a > 0.5, -dn, 0.0))         # median - mode
-        mode_m = mode - shift
-        fallback = mode_m <= 0        # a mode at or below 0: these faults keep SR_pref as the mode
-        mode = np.where(fallback, mode, mode_m)
-    elif pref_as != 'mode':
-        raise ValueError(f'--cfm-pref {pref_as}: use mode or median')
     # the rows rescaled: coefficients average slip / sigma_ref, target mode / sigma_ref
     scale = np.ones(A.shape[0])
     scale[:ns] = np.where(np.isfinite(sig_old), sig_old / s_ref, 1.0)
@@ -487,9 +444,7 @@ def rebuild(A, d, rupture_dir, cfm_csv, nsig=NSIG_DEFAULT, srf=None, pref_as='mo
     L2, H2 = np.ones(A.shape[0]), np.ones(A.shape[0])
     L2[:ns], H2[:ns] = (s_ref / s_lo) ** 2, (s_ref / s_hi) ** 2
     tab = dict(parent=sub['parent'], pref=pref, smin=smin, smax=smax, mode=mode, s_lo=s_lo, s_hi=s_hi, s_ref=s_ref,
-               sig_old=sig_old, rate_old=sub['rate'], f=f, f_in=I['f'], d_old=np.array(d[:ns], float), pref_as=pref_as,
-               fallback=fallback, rounding=rounding, widen=widen, qstep=qstep, timeframe=timeframe,
-               timeframe_shape=timeframe_shape if timeframe else None)
+               sig_old=sig_old, rate_old=sub['rate'], f=f, f_in=I['f'], d_old=np.array(d[:ns], float), timeframe=timeframe)
     fx_ = {p: v for p, v in rate_fixes(cfm_csv).items() if p in set(sub['parent'])}
     lines_ = report_lines(tab, nsig, cfm_csv) + ([f'   rate fixes ({RATE_FIXES}): ' + '; '.join(
         f'{p} takes {src_}\'s rate and range' for p, (src_, _) in sorted(fx_.items()))] if fx_ else [])
@@ -546,10 +501,8 @@ def report_lines(tab, nsig, cfm_csv):
     L = ([f'== slip rates from the CFM corrected for their timeframe (Coffey et al.; {os.path.basename(tfn)}, from '
           f'timeframe_sliprates.py): {len(tab["parent"])} subsection rows of {len(first)} parent faults, each a split normal '
           f'in mm/yr scaled as a whole by the slip-rate factor {tab["f"][0]:g} (the inputs\' {tab["f_in"]:g}): '
-          + (f'the split normal fitted to the corrected distribution\'s 16%, 50% and 84% points (its median and body '
-             f'exactly; --cfm-timeframe-shape fit), times {tab["f"][0]:g}' if tab.get('timeframe_shape') == 'fit' else
-             f'mode {tab["f"][0]:g} x the corrected distribution\'s mode, sd below {tab["f"][0]:g} x (mode - its 2.5% point) / '
-             f'{nsig:g}, above {tab["f"][0]:g} x (its 97.5% point - mode) / {nsig:g} (--cfm-timeframe-shape ends)')
+          + f'the split normal fitted to the corrected distribution\'s 16%, 50% and 84% points (its median and body '
+            f'exactly), times {tab["f"][0]:g}'
           + ' (no further multiplier); rows rescaled to the mean of the two sides',
           f'   the modes against the rupture set\'s SlipRate: {int(np.sum(pd_ == 0))} faults the same, {int(np.sum(pd_ != 0))} '
           f'different (median ratio {np.median(tab["pref"][first] / np.where(tab["rate_old"][first] > 0, tab["rate_old"][first], np.nan)):.3f}; '
@@ -568,23 +521,7 @@ def report_lines(tab, nsig, cfm_csv):
          f'   {z1} faults with one side of zero width (it takes the other side\'s), {z2} with none (sd = the mode)',
          f'   the new sigma_ref against the inputs\' sigma: median {np.median(ratio):.3f} (5-95% {np.percentile(ratio, 5):.3f}-'
          f'{np.percentile(ratio, 95):.3f})']
-    if tab['rounding']:
-        wf = tab['widen'][first]
-        L.append(f'   rounding (--cfm-rounding): each fault\'s numbers known to half its finest step (from SR_pref, SR_min and '
-                 f'SR_max as written; {int(np.sum(tab["qstep"][first] >= 1e-3))} faults at 1 mm/yr), each side\'s sd widened in '
-                 f'quadrature: by a median factor {np.median(wf):.3f}, beyond 1.1 for {int(np.sum(wf > 1.1))} faults, largest '
-                 f'{wf.max():.2f} ({par[first[int(np.argmax(wf))]]})')
-    if tab['pref_as'] == 'median':
-        tgt = tab['f'][first] * tab['pref'][first] * 1e-3
-        mv = (tab['mode'][first] - tgt) / tab['s_ref'][first]
-        fb = sorted({par[j] for j in np.flatnonzero(tab['fallback'])})
-        L.append(f'   SR_pref as the median (--cfm-pref median): each split normal\'s mode moved so that its median is '
-                 f'{tab["f"][0]:g} x SR_pref, by a median {np.median(np.abs(mv)):.3f} of its sigma_ref (5-95% '
-                 f'{np.percentile(np.abs(mv), 5):.3f}-{np.percentile(np.abs(mv), 95):.3f}; {int(np.sum(np.abs(mv) > 0.25))} faults '
-                 f'beyond a quarter); {len(fb)} faults, whose mode would fall at or below 0, keep SR_pref as the mode'
-                 + (': ' + ', '.join(fb) if fb else ''))
-    else:
-        L.append('   SR_pref as the mode (--cfm-pref mode)')
+    L.append('   SR_pref as the mode')
     return L
 
 
@@ -594,15 +531,12 @@ def main():
     ap.add_argument('ruptures', help='the OpenSHA rupture set (its ruptures/ folder, or a solution folder holding one)')
     ap.add_argument('--A', default='cru_A.txt')
     ap.add_argument('--d', default='cru_D.txt')
-    ap.add_argument('--cfm-sigmas', type=float, default=NSIG_DEFAULT)
-    ap.add_argument('--cfm-pref', default='mode', choices=['mode', 'median'])
-    ap.add_argument('--cfm-rounding', action='store_true')
     ap.add_argument('--slip-rate-factor', type=float, default=None, help="default: the inputs' own (0.8)")
     a = ap.parse_args()
     from cru_common import find_rupture_set, load_colt_sparse, load_vector
     rd = find_rupture_set(a.ruptures)
     A, d = load_colt_sparse(a.A), load_vector(a.d)
-    *_, L = rebuild(A, d, rd, a.cfm, a.cfm_sigmas, a.slip_rate_factor, a.cfm_pref, a.cfm_rounding)
+    *_, L = rebuild(A, d, rd, a.cfm, NSIG_DEFAULT, a.slip_rate_factor)
     print('\n'.join(L))
 
 

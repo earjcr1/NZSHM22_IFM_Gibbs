@@ -533,15 +533,10 @@ def main():
         if args.cfm_timeframe:
             if not args.cfm_sliprates:
                 raise SystemExit('--cfm-timeframe needs --cfm-sliprates (the CFM\'s faults, quality codes and templates)')
-            if args.cfm_rounding or args.cfm_pref != 'mode':
-                raise SystemExit('--cfm-timeframe carries its own widths and centres: give it without --cfm-rounding and '
-                                 'with --cfm-pref mode')
         try:
             if args.cfm_sliprates:
                 A, d_raw, L2_raw, H2_raw, tab_c, lines_c = rebuild(A, d_raw, rd_c, args.cfm_sliprates, args.cfm_sigmas,
-                                                                   args.slip_rate_factor, args.cfm_pref, args.cfm_rounding,
-                                                                   timeframe=args.cfm_timeframe,
-                                                                   timeframe_shape=args.cfm_timeframe_shape,
+                                                                   args.slip_rate_factor, timeframe=args.cfm_timeframe,
                                                                    moment_c=args.moment_constant)
                 if args.cfm_timeframe:                   # each slip row's exact corrected density (gibbs --slip-misfit exact)
                     from cfm_sliprates import slip_pdfs

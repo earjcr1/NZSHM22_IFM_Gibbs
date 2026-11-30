@@ -81,36 +81,9 @@ static double stdnorm(uint64_t *s) {                                  /* Marsagl
     return u * sqrt(-2.0 * log(q) / q);
 }
 /* z ~ N(0,1) truncated to [a, a + w], a >= 0; returns the offset z - a (avoids cancellation deep in the tail) */
-static double tn_tail_off(uint64_t *s, double a, double w) {
-    double lam = 0.5 * (a + sqrt(a * a + 4.0));
-    if (w * lam < 1.0) {                                              /* narrow window: uniform proposal */
-        for (;;) { double o = w * unif(s); if (unif(s) <= exp(-0.5 * o * (2.0 * a + o))) return o; }
-    }
-    for (;;) {                                                        /* Robert (1995) exponential proposal */
-        double o = -log(unif(s)) / lam;
-        if (o > w) continue;
-        double t = a + o - lam;
-        if (unif(s) <= exp(-0.5 * t * t)) return o;
-    }
-}
-/* z ~ N(0,1) truncated to [a, b] with a < 0 < b */
-static double tn_mid(uint64_t *s, double a, double b) {
-    if (b - a < 2.5066282746310002) {
-        for (;;) { double z = a + (b - a) * unif(s); if (unif(s) <= exp(-0.5 * z * z)) return z; }
-    }
-    for (;;) { double z = stdnorm(s); if (z >= a && z <= b) return z; }
-}
-/* density ~ exp(-beta (x - lo)) on [lo, hi]; beta may be 0 or negative */
-static double texp(uint64_t *s, double beta, double lo, double hi) {
-    double w = hi - lo, u = unif(s);
-    if (fabs(beta) * w < 1e-12) return lo + u * w;
-    return lo - log1p(u * expm1(-beta * w)) / beta;
-}
-
 /* ---- log-box prior: flat in z = log m on [zlo, zhi]; outside, half-Gaussian edges exp(-k (distance)^2), k <= 0: hard.
-   Spike-and-slab's slab may be tilted: everything times exp(gam z), a density m^(gam - 1) in m (gam = 0: log-uniform;
-   1/2: uniform in sqrt m). */
-typedef struct { int pk; double m0, mu, inv2s2, zmin, zmax, zlo, zhi, k, ku, lp0, muz, kz, gam;
+   Spike-and-slab's slab is log-uniform (its tilt, a density m^(gam - 1), went in stage 2 of the option removals). */
+typedef struct { int pk; double m0, mu, inv2s2, zmin, zmax, zlo, zhi, k, ku, lp0;
                  /* --cfm slip rates (sp = 1): the likelihood exactly, -sum w(e) e^2 sk over the rupture's column, e = sr_j +
                     G_ji (m - sxi), w = SL2_j below its target (e < 0) and SH2_j above; sL0 its value at m0 */
                  int sp; const double *sg; const int32_t *si; int64_t sp0, sp1; const double *sr, *SL2, *SH2;
@@ -209,10 +182,9 @@ static double sp_lik(const lbctx *c, double m) {
     return -(acc + dm * (2.0 * c->sud + dm * c->snss)) * c->sk;   /* the folded summed slip rates' rows: Gaussian */
 }
 static inline double lb_prior(const lbctx *c, double z) {
-    if (c->pk == 2) return -(z - c->muz) * (z - c->muz) * c->kz;      /* hierarchical: log m ~ Normal(muz, 1/(2 kz)) */
-    if (z < c->zlo) return (c->k > 0.0) ? -(c->zlo - z) * (c->zlo - z) * c->k + c->gam * z : -INFINITY;
-    if (z > c->zhi) return (c->ku > 0.0) ? -(z - c->zhi) * (z - c->zhi) * c->ku + c->gam * z : -INFINITY;   /* own width */
-    return c->gam * z;
+    if (z < c->zlo) return (c->k > 0.0) ? -(c->zlo - z) * (c->zlo - z) * c->k : -INFINITY;
+    if (z > c->zhi) return (c->ku > 0.0) ? -(z - c->zhi) * (z - c->zhi) * c->ku : -INFINITY;   /* own width */
+    return 0.0;
 }
 /* log conditional density of z relative to the current point z0 (so it is exactly 0 at z0) */
 static inline double lb_ld(const lbctx *c, double z) {
@@ -224,7 +196,7 @@ static inline double lb_ld(const lbctx *c, double z) {
     return -(m - c->m0) * (m + c->m0 - 2.0 * c->mu) * c->inv2s2 + p - c->lp0;
 }
 /* A lower bound on lb_ld(c, z) over a stretch [za, zb] of the box (zlo <= z <= zhi and zmin <= z <= zmax, where the
-   log-box prior is 0, or the slab's tilt gam z), or less.  There lb_ld is the
+   log-box prior is 0), or less.  There lb_ld is the
    likelihood term, a concave quadratic in m = e^z, plus the prior's, less lp0, so it is at least the quadratic's
    smaller value at the two ends of the range of m plus the tilt's at the two ends of [za, zb].  The range is widened by 1e-12 (relative) and 1e-300
    (absolute), far more than any rounding of exp, and the bound lowered by 1e-9 of the terms' size, far more than the
@@ -244,20 +216,18 @@ static double lb_floor(const lbctx *c, double za, double zb) {
         }
         const double fa = da * (2.0 * c->sud + da * c->snss), fb = db * (2.0 * c->sud + db * c->snss);
         const double lmin = -(acc + fmax(fa, fb)) * c->sk;
-        const double size = (sz + fabs(fa) + fabs(fb)) * c->sk + fabs(c->sL0) + fabs(c->lp0)
-                            + fabs(c->gam) * fmax(fabs(za), fabs(zb));
-        return lmin - c->sL0 + fmin(c->gam * za, c->gam * zb) - c->lp0 - 1e-9 * (size + 1.0);
+        const double size = (sz + fabs(fa) + fabs(fb)) * c->sk + fabs(c->sL0) + fabs(c->lp0);
+        return lmin - c->sL0 - c->lp0 - 1e-9 * (size + 1.0);
     }
     if (c->sp) {                                      /* the split likelihood: concave in m, so at least its smaller end */
         const double la = sp_lik(c, ma), lb = sp_lik(c, mb);
-        const double size = fabs(la) + fabs(lb) + fabs(c->sL0) + fabs(c->lp0) + fabs(c->gam) * fmax(fabs(za), fabs(zb));
-        return fmin(la, lb) - c->sL0 + fmin(c->gam * za, c->gam * zb) - c->lp0 - 1e-9 * (size + 1.0);
+        const double size = fabs(la) + fabs(lb) + fabs(c->sL0) + fabs(c->lp0);
+        return fmin(la, lb) - c->sL0 - c->lp0 - 1e-9 * (size + 1.0);
     }
     const double fa = -(ma - c->m0) * (ma + c->m0 - 2.0 * c->mu) * c->inv2s2;
     const double fb = -(mb - c->m0) * (mb + c->m0 - 2.0 * c->mu) * c->inv2s2;
-    const double size = (mb + fabs(c->m0)) * (mb + fabs(c->m0) + 2.0 * fabs(c->mu)) * c->inv2s2 + fabs(c->lp0)
-                        + fabs(c->gam) * fmax(fabs(za), fabs(zb));
-    return fmin(fa, fb) + fmin(c->gam * za, c->gam * zb) - c->lp0 - 1e-9 * (size + 1.0);
+    const double size = (mb + fabs(c->m0)) * (mb + fabs(c->m0) + 2.0 * fabs(c->mu)) * c->inv2s2 + fabs(c->lp0);
+    return fmin(fa, fb) - c->lp0 - 1e-9 * (size + 1.0);
 }
 /* univariate slice sampler (Neal 2003): stepping out with width w (at most 64 steps), then shrinkage.  Under the
    log-box prior, once an end is inside the box, its steps over the stretch of the box it can still reach are taken
@@ -297,57 +267,41 @@ static double lb_slice(uint64_t *s, const lbctx *c, double z0, double w) {
 }
 
 /* Exact draw (in z = log m) from the spike-and-slab's slab, the pseudo-prior of an "off" rupture: flat on [zlo, zhi]
-   (hard floor), with a Gaussian shoulder above zhi of sd 1/sqrt(2 ku) up to zmax (ku > 0), or a hard top (ku = 0); a
-   tilted slab has everything times exp(gam z).  Its constants q = (wp, wt, sdt, lim), the two parts' masses relative
+   (hard floor), with a Gaussian shoulder above zhi of sd 1/sqrt(2 ku) up to zmax (ku > 0), or a hard top (ku = 0).
+   Its constants q = (wp, wt, sdt, lim), the two parts' masses relative
    to the density at zhi and the shoulder's sd and length, depend only on the rupture: kernel_consts computes them once
    per run. */
 static void slab_consts(const lbctx *c, double *q) {
     const double zt = fmin(c->zhi, c->zmax);
-    const double wp = c->gam == 0.0 ? zt - c->zlo : (exp(c->gam * (zt - c->zhi)) - exp(c->gam * (c->zlo - c->zhi))) / c->gam;
+    const double wp = zt - c->zlo;
     double wt = 0.0, sdt = 0.0, lim = 0.0;
     if (c->ku > 0.0 && c->zmax > c->zhi) {
         sdt = 1.0 / sqrt(2.0 * c->ku); lim = c->zmax - c->zhi;
-        if (c->gam == 0.0)
-            wt = sdt * 1.2533141373155003 * erf(lim / (sdt * 1.4142135623730951));   /* sdt sqrt(pi/2) erf(...) */
-        else {        /* exp(gam t - ku t^2) = exp(gam^2 sdt^2 / 2) x a Gaussian centred at gam sdt^2, over [0, lim] */
-            const double ct = c->gam * sdt * sdt;
-            wt = exp(0.5 * c->gam * ct) * sdt * 1.2533141373155003
-                 * (erf((lim - ct) / (sdt * 1.4142135623730951)) + erf(ct / (sdt * 1.4142135623730951)));
-        }
+        wt = sdt * 1.2533141373155003 * erf(lim / (sdt * 1.4142135623730951));   /* sdt sqrt(pi/2) erf(...) */
     }
     q[0] = wp; q[1] = wt; q[2] = sdt; q[3] = lim;
 }
-/* The draw, as m = e^z.  Tilted, the flat part is drawn down from its top zt by inversion, z = zt + log(1 - u f) / gam with
-   f = 1 - exp(-gam (zt - zlo)), which is gam wp when zt = zhi (always under spike-and-slab); for the square-root slab
-   (gam = 1/2) that is m = e^zt (1 - u f)^2, with no logarithm. */
+/* The draw, as m = e^z. */
 static double slab_draw_m(uint64_t *s, const lbctx *c, const double *q) {
     const double wp = q[0], wt = q[1], sdt = q[2], lim = q[3];
     if (unif(s) * (wp + wt) < wp) {
-        if (c->gam == 0.0) return exp(c->zlo + wp * unif(s));
-        const double zt = fmin(c->zhi, c->zmax);
-        const double f = zt == c->zhi ? c->gam * wp : c->gam * wp * exp(c->gam * (c->zhi - zt));
-        const double v = 1.0 - unif(s) * f;
-        if (c->gam == 0.5) return (zt == 0.0 ? 1.0 : exp(zt)) * v * v;
-        return exp(zt + log(v) / c->gam);
+        return exp(c->zlo + wp * unif(s));
     }
-    if (c->gam == 0.0)
-        for (;;) { const double t = fabs(stdnorm(s)) * sdt; if (t <= lim) return exp(c->zhi + t); }
-    const double ct = c->gam * sdt * sdt;
-    for (;;) { const double t = ct + stdnorm(s) * sdt; if (t >= 0.0 && t <= lim) return exp(c->zhi + t); }
+    for (;;) { const double t = fabs(stdnorm(s)) * sdt; if (t <= lim) return exp(c->zhi + t); }
 }
 
 /* Per-rupture constants of gibbs_run, computed once per run by the expressions the sweeps used to evaluate for every
    rupture, chain and sweep (so with the same values): log lo (or -inf), log hi, and the slab's constants (4 per rupture;
-   used by spike-and-slab only, whose upper-edge width defaults to 0 without KU, with its tilt gam). */
+   used by spike-and-slab only, whose upper-edge width defaults to 0 without KU). */
 void kernel_consts(int64_t n, const double *lo, const double *hi, double zlo, double zhi, const double *ZLO,
-                   const double *KU, double gam, double *LLO, double *LHI, double *SC)
+                   const double *KU, double *LLO, double *LHI, double *SC)
 {
     for (int64_t i = 0; i < n; i++) {
         LLO[i] = lo[i] > 0.0 ? log(lo[i]) : -INFINITY;
         LHI[i] = log(hi[i]);
         lbctx c;
         c.sp = 0;
-        c.zlo = ZLO ? ZLO[i] : zlo; c.zhi = zhi; c.ku = KU ? KU[i] : 0.0; c.zmax = LHI[i]; c.gam = gam;
+        c.zlo = ZLO ? ZLO[i] : zlo; c.zhi = zhi; c.ku = KU ? KU[i] : 0.0; c.zmax = LHI[i];
         slab_consts(&c, SC + 4 * i);
     }
 }
@@ -1019,19 +973,20 @@ static inline void band_bounds(const double *data, const int32_t *indices, int64
 }
 
 /* K chains, chain-major: X[k*n + i], R[k*N + j] (R = G X - d, kept current), rng[4k..4k+3]; Gaussian likelihood.
-   pkind 0: prior exp(-beta.m) on [lo, hi] (beta = 0: flat).  pkind 1: log-box prior (beta ignored), drawn by slice
+   pkind 1: log-box prior, drawn by slice; pkind 3: spike-and-slab (the flat, exponential (pkind 0) and hierarchical
+   lognormal (pkind 2) priors were removed in stage 2 of the option removals).  pkind 1: drawn by slice
    sampling z = log m.  The chains move through the ruptures together, but each is updated exactly as if it ran alone
    (its own residual, random numbers and order of operations), so the output does not depend on how chains are grouped.
-   LLO, LHI, SC: per-rupture constants from kernel_consts.  gam: spike-and-slab's slab tilt (0: log-uniform).  RLO, RHI: the band (each row's residual kept within them), or NULL:
+   LLO, LHI, SC: per-rupture constants from kernel_consts.  RLO, RHI: the band (each row's residual kept within them), or NULL:
    each update is then drawn from its conditional restricted to the rates the band allows (band_bounds), and under
    spike-and-slab an "off" state the band forbids is never taken, nor an "on" one outside it. */
 void gibbs_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int32_t *indices,
                const double *data, const double *inv_csq, const double *lo, const double *hi,
                const double *beta, double sigma, double *X, double *R, uint64_t *rng, int64_t nsweeps,
                int64_t pkind, double zlo, double zhi, double kedge, double slw,
-               const double *MUZ, const double *KZ, const double *ZLO, const double *KU, double *SM, const double *LOD,
+               const double *ZLO, const double *KU, double *SM, const double *LOD,
                const int64_t *SBIN, int64_t SB, const double *LLO, const double *LHI, const double *SC, int64_t *CNT,
-               double gam, const double *RLO, const double *RHI,
+               const double *RLO, const double *RHI,
                const double *LW, const double *LWL, const double *LD, const double *DY, const pmctx *PM, const double *SL2,
                const double *SH2, const int64_t *LWP, const int64_t *LWQ,
                const int64_t *PF, const int64_t *PC, int64_t NB, int64_t NSR, const int64_t *SSP, const int32_t *SSJ,
@@ -1129,7 +1084,7 @@ void gibbs_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int
                     if (X[k * n + i] != 0.0) continue;
                     lbctx c;
                     c.sp = 0;
-                    c.pk = 1; c.muz = 0.0; c.kz = 0.0; c.gam = gam;
+                    c.pk = 1;
                     c.zlo = ZLO ? ZLO[i] : zlo; c.zhi = zhi; c.k = 0.0; c.ku = KU ? KU[i] : 0.0;
                     c.zmin = LLO[i];
                     c.zmax = LHI[i];
@@ -1208,7 +1163,7 @@ void gibbs_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int
                 if (pkind == 3) {             /* spike-and-slab: x_i is 0 (off) or its slab value (on) */
                     lbctx c;
                     c.sp = 0;
-                    c.pk = 1; c.muz = 0.0; c.kz = 0.0; c.gam = gam;
+                    c.pk = 1;
                     c.zlo = ZLO ? ZLO[i] : zlo; c.zhi = zhi; c.k = 0.0; c.ku = KU ? KU[i] : 0.0;
                     c.zmin = LLO[i];
                     c.zmax = LHI[i];
@@ -1395,11 +1350,10 @@ void gibbs_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int
                         if (mok && !zok) xn = m; else if (!mok && zok) xn = 0.0; else if (!mok) xn = xi;
                     }
                     SM[k * n + i] = m;
-                } else if (pkind >= 1) {
+                } else {                      /* pkind 1: the log-box prior */
                     lbctx c;
                     c.sp = 0;
-                    c.pk = (int)pkind; c.muz = 0.0; c.kz = 0.0; c.gam = 0.0;
-                    if (pkind == 2) { c.muz = MUZ[k * n + i]; c.kz = KZ[k]; }
+                    c.pk = 1;
                     c.zlo = ZLO ? ZLO[i] : zlo; c.zhi = zhi; c.k = kedge; c.ku = KU ? KU[i] : kedge;
                     c.zmin = LLO[i];
                     c.zmax = LHI[i];
@@ -1415,16 +1369,6 @@ void gibbs_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int
                         c.inv2s2 = 0.5 * aa / s2;
                     }
                     xn = exp(lb_slice(s, &c, z0, slw));
-                } else if (empty) {
-                    xn = texp(s, beta[i], lo[i], hi[i]);
-                } else {
-                    const double v = inv_csq[i], sd = sigma * sqrt(v);
-                    const double mu = xi - dot * v - s2 * v * beta[i];
-                    const double li = fmax(lo[i], blo), hi_ = fmin(hi[i], bhi);   /* the band's limits, if any */
-                    const double a = (li - mu) / sd, b = (hi_ - mu) / sd;
-                    if (a >= 0.0)      xn = li + sd * tn_tail_off(s, a, b - a);
-                    else if (b <= 0.0) xn = hi_ - sd * tn_tail_off(s, -b, b - a);
-                    else               xn = mu + sd * tn_mid(s, a, b);
                 }
                 if (xn < lo[i]) xn = lo[i]; else if (xn > hi[i]) xn = hi[i];
                 const double dl = xn - xi;
@@ -1558,14 +1502,14 @@ static double sp_swap(const int64_t *indptr, const int32_t *indices, const doubl
    (LOD) plus the slab's normalized log density at z = log m (its density in z, so a swap, which exchanges two values of
    z, has Jacobian 1); 0 for m = 0 (off), -inf outside the slab (below its floor or outside [lo, hi]) */
 static double ss_on_lp(int64_t i, double m, const double *LODk, const int64_t *SBIN, const double *ZLO, const double *KU,
-                       const double *LLO, const double *LHI, const double *SC, double zlo, double zhi, double gam)
+                       const double *LLO, const double *LHI, const double *SC, double zlo, double zhi)
 {
     if (!(m > 0.0)) return 0.0;
     const double z = log(m);
     if (z < LLO[i] || z > LHI[i]) return -INFINITY;
     lbctx c;
     memset(&c, 0, sizeof c);
-    c.pk = 3; c.zlo = ZLO ? ZLO[i] : zlo; c.zhi = zhi; c.k = 0.0; c.ku = KU ? KU[i] : 0.0; c.gam = gam;
+    c.pk = 3; c.zlo = ZLO ? ZLO[i] : zlo; c.zhi = zhi; c.k = 0.0; c.ku = KU ? KU[i] : 0.0;
     const double p = lb_prior(&c, z);
     return p == -INFINITY ? -INFINITY : (LODk ? LODk[SBIN[i]] : 0.0) + (NP_OFF ? NP_OFF[i] : 0.0) + p
                                         - log(SC[4 * i] + SC[4 * i + 1]);   /* NP_OFF: NEUTRAL_PRIOR's offset */
@@ -1577,7 +1521,7 @@ void swap_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int3
               const double *RLO, const double *RHI, const double *LW, const double *LWL, const double *LD, const double *DY,
               const pmctx *PM, const double *SL2, const double *SH2, const stctx *ST,
               const int64_t *SBIN, int64_t SB, const double *LOD, const double *ZLO, const double *KU, const double *LLO,
-              const double *LHI, const double *SC, double zlo, double zhi, double gam, int64_t *CNT, double frac,
+              const double *LHI, const double *SC, double zlo, double zhi, int64_t *CNT, double frac,
               const int64_t *LWP, const int64_t *LWQ)
 {
     /* frac < 1 (--swap-fraction): each pass proposes each pair with probability frac, independently (geometric skips
@@ -1611,10 +1555,10 @@ void swap_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, const int3
             if (SBIN && SBIN[i] != SBIN[j]) {     /* --swap-cos-cross: x_i = mj and x_j = mi against x_i = mi and x_j = mj */
                 const int col = SSC_ON && CNT;    /* --collapse: the counts' ratio in place of the fractions on */
                 const double *LODk = col ? NULL : LOD + k * SB;
-                const double af = ss_on_lp(i, mj, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam)
-                                  + ss_on_lp(j, mi, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam);
-                const double bf = ss_on_lp(i, mi, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam)
-                                  + ss_on_lp(j, mj, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam);
+                const double af = ss_on_lp(i, mj, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi)
+                                  + ss_on_lp(j, mi, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi);
+                const double bf = ss_on_lp(i, mi, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi)
+                                  + ss_on_lp(j, mj, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi);
                 dlp = (af == -INFINITY || !(bf > -INFINITY)) ? -INFINITY : dlp + (af - bf);
                 if (col && (mi > 0.0) != (mj > 0.0)) {   /* one on moves to the other's bin: off in bin a, on in bin b */
                     const int64_t *cn = CNT + k * SB;
@@ -1751,7 +1695,7 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
                     int64_t *STATS, const double *RLO, const double *RHI, const double *LW, const double *LWL,
                     const double *LD, const double *DY, const pmctx *PM, const double *SL2, const double *SH2,
                     const int64_t *SBIN, int64_t SB, const double *LOD, const double *ZLO, const double *KU,
-                    const double *LLO, const double *LHI, const double *SC, double zlo, double zhi, double gam,
+                    const double *LLO, const double *LHI, const double *SC, double zlo, double zhi,
                     int64_t *CNT, int64_t *SBST, const stctx *ST)
 {
     /* ST (optional, since 2026-11-26): the MFD steps' term (--mfd-step-sd) or the bins about each chain's G-R curve
@@ -1818,10 +1762,10 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
                 const double zB = zA + LAB[t] + v, zC = zA + LAC[t] - v;
                 uB = exp(zB); uC = exp(zC);
                 if (!(uB > 0.0) || !(uC > 0.0) || !isfinite(uB) || !isfinite(uC)) continue;   /* (not in the support) */
-                const double lpB = ss_on_lp(B, uB, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam);
-                const double lpC = ss_on_lp(C, uC, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam);
+                const double lpB = ss_on_lp(B, uB, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi);
+                const double lpC = ss_on_lp(C, uC, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi);
                 if (lpB == -INFINITY || lpC == -INFINITY) continue;
-                const double lpA = ss_on_lp(A, uA, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam);
+                const double lpA = ss_on_lp(A, uA, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi);
                 int64_t mrev = 0;             /* the reverse merge's choices: B's triples with C' on and A' off after it */
                 for (int64_t p = BP[B]; p < BP[B + 1]; p++) {
                     const int64_t u = BL[p], a2 = TA[u], c2 = TC[u];
@@ -1840,10 +1784,10 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
                 uA = exp(zA);
                 if (sb) sb[(SBIN[A] * 4 + SMCLS(uA)) * 6 + 2]++;
                 if (!(uA > 0.0) || !isfinite(uA)) continue;
-                const double lpA = ss_on_lp(A, uA, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam);
+                const double lpA = ss_on_lp(A, uA, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi);
                 if (lpA == -INFINITY) continue;
-                const double lpB = ss_on_lp(B, uB, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam);
-                const double lpC = ss_on_lp(C, uC, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi, gam);
+                const double lpB = ss_on_lp(B, uB, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi);
+                const double lpC = ss_on_lp(C, uC, LODk, SBIN, ZLO, KU, LLO, LHI, SC, zlo, zhi);
                 int64_t srev = 0;             /* the reverse split's choices: A's triples with B' and C' off after it */
                 for (int64_t p = AP[A]; p < AP[A + 1]; p++) {
                     const int64_t b2 = TB[p], c2 = TC[p];
@@ -1909,103 +1853,6 @@ void splitmerge_run(int64_t N, int64_t n, int64_t K, const int64_t *indptr, cons
     if (slam) { free(slam); free(shh); }
 }
 
-/* ---- transfer moves: exact draws along fixed directions v (library from build_transfers.py).
-   The line m + t v is limited by the walls m >= 0 (and m <= hi) to t in [tmin, tmax].  It is sampled in the logit
-   coordinate s = log((t - tmin) / (tmax - t)), which resolves both ends logarithmically, so a draw can carry a rate
-   all the way down into the prior's floor region; the Jacobian is (t - tmin)(tmax - t) / L.  The slice sampler starts
-   from the whole range s in [-SMAX, SMAX] and shrinks, so it can jump between separated parts of the line. */
-#define TR_MAXK 16
-static inline void tr_ab(double s, double L, double *a, double *b) {
-    if (s >= 0.0) { double e = exp(-s); *a = L / (1.0 + e); *b = L * e / (1.0 + e); }
-    else          { double e = exp(s);  *a = L * e / (1.0 + e); *b = L / (1.0 + e); }
-}
-static double tr_logdens(double s, int64_t nk, const double *av, const double *off, const int *side,
-                         const double *hik, const double *bk, double L, double tmin, double tmax, double ru,
-                         double uu, double inv2s2, int64_t pkind, double zlo, double zhi, double kedge, double *mout,
-                         double *tout)
-{
-    double a, b;
-    tr_ab(s, L, &a, &b);
-    if (!(a > 0.0) || !(b > 0.0)) return -INFINITY;
-    const double t = (a <= b) ? tmin + a : tmax - b;
-    double lp = log(a) + log(b);
-    for (int64_t q = 0; q < nk; q++) {
-        const double m = av[q] * ((side[q] > 0 ? a : b) + off[q]);
-        if (!(m > 0.0) || m > hik[q]) return -INFINITY;
-        if (mout) mout[q] = m;
-        if (pkind == 1) {
-            const double z = log(m);
-            double p = 0.0;
-            if (z < zlo) { if (kedge > 0.0) p = -(zlo - z) * (zlo - z) * kedge; else return -INFINITY; }
-            else if (z > zhi) { if (kedge > 0.0) p = -(z - zhi) * (z - zhi) * kedge; else return -INFINITY; }
-            lp += p - z;                               /* density in m: f(log m) / m */
-        } else {
-            lp -= bk[q] * m;
-        }
-    }
-    lp -= (2.0 * t * ru + t * t * uu) * inv2s2;
-    if (tout) *tout = t;
-    return lp;
-}
-
-void transfer_run(int64_t N, int64_t n, int64_t K, int64_t ndir, const int64_t *dptr, const int64_t *didx,
-                  const double *dval, const int64_t *uptr, const int32_t *urow, const double *uval, const double *uu,
-                  const double *hi, const double *beta, double sigma, int64_t pkind, double zlo, double zhi,
-                  double kedge, double *X, double *R, uint64_t *rng, int64_t *stats)
-{
-    const double inv2s2 = 0.5 / (sigma * sigma), SMAX = 60.0;
-    for (int64_t k = 0; k < K; k++) {
-        double *x = X + k * n, *r = R + k * N;
-        uint64_t *s = rng + 4 * k;
-        int64_t tried = 0, big = 0;
-        for (int64_t q = 0; q < ndir; q++) {
-            const int64_t p0 = dptr[q], nk = dptr[q + 1] - p0;
-            if (nk > TR_MAXK || nk < 2) continue;
-            double av[TR_MAXK], off[TR_MAXK], hik[TR_MAXK], bk[TR_MAXK], mnew[TR_MAXK];
-            int side[TR_MAXK];
-            double tmin = -INFINITY, tmax = INFINITY, mmax0 = 0.0;
-            for (int64_t c = 0; c < nk; c++) {
-                const int64_t i = didx[p0 + c];
-                const double v = dval[p0 + c], m = x[i];
-                if (m > mmax0) mmax0 = m;
-                if (v > 0.0) { tmin = fmax(tmin, -m / v); tmax = fmin(tmax, (hi[i] - m) / v); }
-                else         { tmax = fmin(tmax, m / -v); tmin = fmax(tmin, (m - hi[i]) / -v); }
-            }
-            const double a0 = -tmin, b0 = tmax;
-            if (!(a0 > 0.0) || !(b0 > 0.0)) continue;
-            for (int64_t c = 0; c < nk; c++) {
-                const int64_t i = didx[p0 + c];
-                const double v = dval[p0 + c], m = x[i];
-                av[c] = fabs(v); hik[c] = hi[i]; bk[c] = beta[i];
-                if (v > 0.0) { side[c] = 1;  off[c] = tmin + m / v; }
-                else         { side[c] = -1; off[c] = m / -v - tmax; }
-                if (off[c] < 0.0) off[c] = 0.0;
-            }
-            double ru = 0.0;
-            for (int64_t p = uptr[q]; p < uptr[q + 1]; p++) ru += uval[p] * r[urow[p]];
-            const double L = a0 + b0, s0 = log(a0) - log(b0);
-            if (!(fabs(s0) < SMAX - 1.0)) continue;
-            const double g0 = tr_logdens(s0, nk, av, off, side, hik, bk, L, tmin, tmax, ru, uu[q], inv2s2, pkind, zlo,
-                                         zhi, kedge, NULL, NULL);
-            if (!(g0 > -INFINITY)) continue;
-            tried++;
-            const double y = g0 + log(unif(s));
-            double L_s = -SMAX, R_s = SMAX, s1, t1 = 0.0;
-            for (;;) {
-                s1 = L_s + (R_s - L_s) * unif(s);
-                if (tr_logdens(s1, nk, av, off, side, hik, bk, L, tmin, tmax, ru, uu[q], inv2s2, pkind, zlo, zhi, kedge,
-                               mnew, &t1) > y) break;
-                if (s1 < s0) L_s = s1; else R_s = s1;
-            }
-            double mmax1 = 0.0;
-            for (int64_t c = 0; c < nk; c++) { x[didx[p0 + c]] = mnew[c]; if (mnew[c] > mmax1) mmax1 = mnew[c]; }
-            for (int64_t p = uptr[q]; p < uptr[q + 1]; p++) r[urow[p]] += t1 * uval[p];
-            if (mmax0 > 1e-6 || mmax1 > 1e-6) big++;
-        }
-        stats[2 * k] += tried;
-        stats[2 * k + 1] += big;
-    }
-}
 """
 
 _LIB = None
@@ -2032,10 +1879,10 @@ def build_kernel():
     L = ctypes.CDLL(lib)
     P = ctypes.c_void_p
     I, D = ctypes.c_int64, ctypes.c_double
-    L.gibbs_run.argtypes = ([I] * 3 + [P] * 7 + [D] + [P] * 3 + [I, I, D, D, D, D] + [P, P, P, P, P, P, P, I] + [P, P, P, P, D, P, P]
+    L.gibbs_run.argtypes = ([I] * 3 + [P] * 7 + [D] + [P] * 3 + [I, I, D, D, D, D] + [P, P, P, P, P, I] + [P, P, P, P, P, P]
                             + [P] * 4 + [P] + [P, P] + [P, P] + [P, P, I, I, P, P, P, P] + [P])
     L.gibbs_run.restype = None
-    L.kernel_consts.argtypes = [I, P, P, D, D, P, P, D, P, P, P]
+    L.kernel_consts.argtypes = [I, P, P, D, D, P, P, P, P, P]
     L.sp_tables.argtypes = [P] * 5
     L.sp_tables.restype = None
     L.ss_collapse.argtypes = [I, D, D, P]
@@ -2046,13 +1893,11 @@ def build_kernel():
     L.sp_weight.restype = None
     L.ss_collapse.restype = None
     L.kernel_consts.restype = None
-    L.swap_run.argtypes = [I] * 3 + [P] * 4 + [I] + [P] * 4 + [D] + [P] * 6 + [P] * 4 + [P] + [P, P] + [P] + [P, I] + [P] * 6 + [D] * 3 + [P, D, P, P]
+    L.swap_run.argtypes = [I] * 3 + [P] * 4 + [I] + [P] * 4 + [D] + [P] * 6 + [P] * 4 + [P] + [P, P] + [P] + [P, I] + [P] * 6 + [D] * 2 + [P, D, P, P]
     L.swap_run.restype = None
     L.splitmerge_run.argtypes = ([I] * 3 + [P] * 4 + [D, I] + [P] * 9 + [I, D, D] + [P] * 4 + [P] * 6 + [P] + [P, P] + [P, I]
-                                 + [P] * 6 + [D] * 3 + [P, P, P])
+                                 + [P] * 6 + [D] * 2 + [P, P, P])
     L.splitmerge_run.restype = None
-    L.transfer_run.argtypes = [I] * 4 + [P] * 9 + [D, I, D, D, D] + [P] * 4
-    L.transfer_run.restype = None
     _LIB = L
     return L
 
@@ -2060,7 +1905,7 @@ def build_kernel():
 class Target:
     """Arrays the kernels need, built once from (G, d, sigma, lo, hi, beta)."""
 
-    def __init__(self, G, d, sigma, lo, hi, beta=None, logbox=None, pairs=None, dirs=None, lognormal=None):
+    def __init__(self, G, d, sigma, lo, hi, beta=None, logbox=None, pairs=None):
         """logbox = (a, b, se): prior flat in log10 m on [a, b], with half-Gaussian edges of sd se decades (se = 0: hard).
         pairs = (i, j, G_i.G_j) arrays: candidate swap moves (near-duplicate columns)."""
         G = sp.csc_matrix(G, dtype=np.float64)
@@ -2080,7 +1925,6 @@ class Target:
         self.zlo_vec = None                        # optional per-coordinate lower edge (log-box prior), overrides zlo
         self.ku_vec = None                         # optional per-coordinate upper-edge width k = 1/(2 sd^2), sd in ln rate
         self.ss = None                             # spike-and-slab settings (pkind 3): bins, B, nb, a, b, optional fixed pi
-        self.gam = 0.0                             # spike-and-slab: the slab's tilt, density m^(gam - 1) (1/2: uniform in sqrt m)
         self.n_data = self.N                       # the data rows; any rows after them are the balance term's
         self.n_bal = None                          # the end of the balance term's rows (None: n_fit); --slip-sum's follow
         self.n_fit = self.N                        # the rows in the likelihood; any after them are constraint rows only
@@ -2100,17 +1944,6 @@ class Target:
             self.zlo, self.zhi = a10 * LN10, b10 * LN10
             self.kedge = 0.0 if se10 <= 0 else 1.0 / (2.0 * (se10 * LN10) ** 2)
             self.beta = np.zeros(self.n)
-        self.hier = None
-        if lognormal is not None:                  # hierarchical prior; rates unbounded above (the data cap them)
-            self.pkind = 2
-            self.hier = lognormal if isinstance(lognormal, LogNormalHier) else LogNormalHier(**lognormal)
-            self.beta = np.zeros(self.n)
-            self.hi = np.full(self.n, np.inf)
-        self.dirs = None
-        if dirs is not None and len(dirs['uu']):
-            types = dict(d_ptr=np.int64, d_idx=np.int64, d_val=np.float64, u_ptr=np.int64, u_row=np.int32,
-                         u_val=np.float64, uu=np.float64)
-            self.dirs = {k: np.ascontiguousarray(dirs[k], t) for k, t in types.items()}
         self.pairs = None
         if pairs is not None and len(pairs[0]):
             self.pairs = tuple(np.ascontiguousarray(a, t) for a, t in zip(pairs, (np.int64, np.int64, np.float64)))
@@ -2118,8 +1951,6 @@ class Target:
     def init(self, X0):
         """Clip starting values into the support (log-box prior: zeros go to the floor, hard edges respected)."""
         X = np.clip(np.asarray(X0, np.float64), self.lo, self.hi)
-        if self.pkind == 2:
-            X = np.maximum(X, 1e-10)
         if self.pkind == 3:                        # spike-and-slab: below the slab floor means off (exactly 0)
             X = np.where(X >= np.exp(self.zlo if self.zlo_vec is None else self.zlo_vec), X, 0.0)
         if self.pkind == 1:
@@ -2624,15 +2455,13 @@ def kernel_consts(lib, T):
     """The C kernel's per-rupture constants (log lo, log hi, the slab's), once per run, by the kernel's own code."""
     LLO, LHI, SC = np.empty(T.n), np.empty(T.n), np.empty(4 * T.n)
     lib.kernel_consts(T.n, _ptr(T.lo), _ptr(T.hi), T.zlo, T.zhi, None if T.zlo_vec is None else _ptr(T.zlo_vec),
-                      None if T.ku_vec is None else _ptr(T.ku_vec), T.gam, _ptr(LLO), _ptr(LHI), _ptr(SC))
+                      None if T.ku_vec is None else _ptr(T.ku_vec), _ptr(LLO), _ptr(LHI), _ptr(SC))
     return LLO, LHI, SC
 
 
-def sweeps_c(lib, T, X, R, rng, nsweeps, threads=1, MUZ=None, KZ=None, SM=None, LOD=None, KC=None, CNT=None):
+def sweeps_c(lib, T, X, R, rng, nsweeps, threads=1, SM=None, LOD=None, KC=None, CNT=None):
     if KC is None:
         KC = kernel_consts(lib, T)
-    if MUZ is None:
-        MUZ, KZ = np.zeros(X.shape), np.zeros(X.shape[0])
     if SM is None:
         SM, LOD = np.zeros(X.shape), np.zeros((X.shape[0], 1))
     SB = LOD.shape[1]                                    # spike-and-slab: log odds per chain and bin
@@ -2664,11 +2493,10 @@ def sweeps_c(lib, T, X, R, rng, nsweeps, threads=1, MUZ=None, KZ=None, SM=None, 
                       ctypes.c_void_p(X.ctypes.data + k0 * T.n * 8), ctypes.c_void_p(R.ctypes.data + k0 * T.N * 8),
                       ctypes.c_void_p(rng.ctypes.data + k0 * 32), nsweeps,
                       T.pkind, T.zlo, T.zhi, T.kedge, T.slw,
-                      ctypes.c_void_p(MUZ.ctypes.data + k0 * T.n * 8), ctypes.c_void_p(KZ.ctypes.data + k0 * 8),
                       None if T.zlo_vec is None else _ptr(T.zlo_vec), None if T.ku_vec is None else _ptr(T.ku_vec),
                       ctypes.c_void_p(SM.ctypes.data + k0 * T.n * 8), ctypes.c_void_p(LOD.ctypes.data + k0 * SB * 8),
                       None if sbin is None else _ptr(sbin), SB, _ptr(KC[0]), _ptr(KC[1]), _ptr(KC[2]),
-                      None if CNT is None else ctypes.c_void_p(CNT.ctypes.data + k0 * SB * 8), T.gam,
+                      None if CNT is None else ctypes.c_void_p(CNT.ctypes.data + k0 * SB * 8),
                       None if T.rlo is None else _ptr(T.rlo),
                       None if T.rhi is None else _ptr(T.rhi), *shared, st)
     if len(groups) == 1:
@@ -2770,7 +2598,7 @@ def swaps_c(lib, T, X, R, rng, nacc, threads=1, LOD=None, KC=None, CNT=None):
                      None if not xb else ctypes.c_void_p(LOD.ctypes.data + k0 * SB * 8),
                      None if T.zlo_vec is None else _ptr(T.zlo_vec), None if T.ku_vec is None else _ptr(T.ku_vec),
                      None if not xb else _ptr(KC[0]), None if not xb else _ptr(KC[1]), None if not xb else _ptr(KC[2]),
-                     T.zlo, T.zhi, T.gam, None if CNT is None or not xb else ctypes.c_void_p(CNT.ctypes.data + k0 * SB * 8),
+                     T.zlo, T.zhi, None if CNT is None or not xb else ctypes.c_void_p(CNT.ctypes.data + k0 * SB * 8),
                      float(getattr(T, 'swap_frac', 1.0)), *lwsub)
     if len(groups) == 1:
         work(groups[0])
@@ -2846,7 +2674,7 @@ def splitmerge_c(lib, T, X, R, rng, stats, threads=1, LOD=None, KC=None, CNT=Non
                            None if T.rlo is None else _ptr(T.rlo), None if T.rhi is None else _ptr(T.rhi), *shared,
                            _ptr(sbin), SB, ctypes.c_void_p(LOD.ctypes.data + k0 * SB * 8),
                            None if T.zlo_vec is None else _ptr(T.zlo_vec), None if T.ku_vec is None else _ptr(T.ku_vec),
-                           _ptr(KC[0]), _ptr(KC[1]), _ptr(KC[2]), T.zlo, T.zhi, T.gam,
+                           _ptr(KC[0]), _ptr(KC[1]), _ptr(KC[2]), T.zlo, T.zhi,
                            None if CNT is None else ctypes.c_void_p(CNT.ctypes.data + k0 * SB * 8),
                            None if SBST is None else ctypes.c_void_p(SBST.ctypes.data + k0 * SB * 24 * 8), st)
     if len(groups) == 1:
@@ -2857,29 +2685,6 @@ def splitmerge_c(lib, T, X, R, rng, stats, threads=1, LOD=None, KC=None, CNT=Non
         [t.join() for t in th]
 
 
-def transfers_c(lib, T, X, R, rng, stats, threads=1):
-    D = T.dirs
-    K = X.shape[0]
-    groups = np.array_split(np.arange(K), max(1, min(threads, K)))
-
-    def work(ks):
-        if len(ks) == 0:
-            return
-        k0, k1 = int(ks[0]), int(ks[-1]) + 1
-        lib.transfer_run(T.N, T.n, k1 - k0, len(D['uu']), _ptr(D['d_ptr']), _ptr(D['d_idx']), _ptr(D['d_val']),
-                         _ptr(D['u_ptr']), _ptr(D['u_row']), _ptr(D['u_val']), _ptr(D['uu']), _ptr(T.hi), _ptr(T.beta),
-                         T.sigma, T.pkind, T.zlo, T.zhi, T.kedge,
-                         ctypes.c_void_p(X.ctypes.data + k0 * T.n * 8), ctypes.c_void_p(R.ctypes.data + k0 * T.N * 8),
-                         ctypes.c_void_p(rng.ctypes.data + k0 * 32), ctypes.c_void_p(stats.ctypes.data + k0 * 16))
-    if len(groups) == 1:
-        work(groups[0])
-    else:
-        th = [threading.Thread(target=work, args=(g,)) for g in groups]
-        [t.start() for t in th]
-        [t.join() for t in th]
-
-
-# ---------------------------------------------------------------- NumPy backend (same algorithm, vectorised over chains)
 def _tail_off_np(g, a, w):
     lam = 0.5 * (a + np.sqrt(a * a + 4.0))
     narrow = w * lam < 1.0
@@ -2920,14 +2725,13 @@ def _lb_slice_py(g, c, z0, w):
     """Python twin of lb_slice in the C kernel (same algorithm)."""
     def lprior(z):
         if c.get('pk', 1) == 2:
-            return -(z - c['muz']) ** 2 * c['kz']
-        gam = c.get('gam', 0.0)
+            raise ValueError('pk 2, the hierarchical prior, was removed')
         if z < c['zlo']:
-            return -(c['zlo'] - z) ** 2 * c['k'] + gam * z if c['k'] > 0 else -np.inf
+            return -(c['zlo'] - z) ** 2 * c['k'] if c['k'] > 0 else -np.inf
         if z > c['zhi']:
             ku = c.get('ku', c['k'])
-            return -(z - c['zhi']) ** 2 * ku + gam * z if ku > 0 else -np.inf
-        return gam * z
+            return -(z - c['zhi']) ** 2 * ku if ku > 0 else -np.inf
+        return 0.0
 
     def ld(z):
         if not (c['zmin'] <= z <= c['zmax']):
@@ -2978,7 +2782,7 @@ def _band_slice_limits(c, blo, bhi, z0):
     c['zmax'] = max(min(c['zmax'], np.log(bhi) if bhi < np.inf else np.inf), z0)
 
 
-def _sweep_logbox_numpy(T, X, R, g, i, MUZ=None, KZ=None):
+def _sweep_logbox_numpy(T, X, R, g, i):
     p0, p1 = T.indptr[i], T.indptr[i + 1]
     empty = p1 == p0 or T.inv_csq[i] <= 0
     rows, vals = T.indices[p0:p1], T.data[p0:p1]
@@ -2988,8 +2792,7 @@ def _sweep_logbox_numpy(T, X, R, g, i, MUZ=None, KZ=None):
         z0 = np.log(max(xi, np.finfo(float).tiny))
         c = dict(zlo=T.zlo if T.zlo_vec is None else T.zlo_vec[i], zhi=T.zhi, k=T.kedge,
                  ku=T.kedge if T.ku_vec is None else T.ku_vec[i], zmin=np.log(lo) if lo > 0 else -np.inf, zmax=np.log(hi),
-                 m0=np.exp(z0), mu=0.0, inv2s2=0.0, pk=T.pkind,
-                 muz=MUZ[k, i] if T.pkind == 2 else 0.0, kz=KZ[k] if T.pkind == 2 else 0.0)
+                 m0=np.exp(z0), mu=0.0, inv2s2=0.0, pk=T.pkind)
         if not empty:
             dot = float(R[k, rows] @ vals)
             aa = T.csq[i]
@@ -3002,33 +2805,26 @@ def _sweep_logbox_numpy(T, X, R, g, i, MUZ=None, KZ=None):
         X[k, i] = xn
 
 
-def _slab_masses_py(c, gam):
+def _slab_masses_py(c):
     """NumPy twin of slab_consts: the slab's two masses (box, shoulder) relative to its density at zhi, the shoulder's
-    sd and length, and its centre's offset gam sd^2."""
+    sd and length."""
     import math
     zt = min(c['zhi'], c['zmax'])
-    wp = zt - c['zlo'] if gam == 0 else (np.exp(gam * (zt - c['zhi'])) - np.exp(gam * (c['zlo'] - c['zhi']))) / gam
-    wt = sdt = lim = ct = 0.0
+    wp = zt - c['zlo']
+    wt = sdt = lim = 0.0
     if c['ku'] > 0 and c['zmax'] > c['zhi']:
         sdt, lim = 1.0 / np.sqrt(2.0 * c['ku']), c['zmax'] - c['zhi']
-        ct = gam * sdt ** 2
-        wt = (np.exp(0.5 * gam * ct) * sdt * np.sqrt(np.pi / 2.0)
-              * (math.erf((lim - ct) / (sdt * np.sqrt(2.0))) + math.erf(ct / (sdt * np.sqrt(2.0)))))
-    return wp, wt, sdt, lim, ct
+        wt = sdt * np.sqrt(np.pi / 2.0) * math.erf(lim / (sdt * np.sqrt(2.0)))
+    return wp, wt, sdt, lim
 
 
 def _slab_draw_py(g, c):
     """NumPy twin of slab_draw_m: an exact draw of z = log m from the slab."""
-    gam = c.get('gam', 0.0)
-    zt = min(c['zhi'], c['zmax'])
-    wp, wt, sdt, lim, ct = _slab_masses_py(c, gam)
+    wp, wt, sdt, lim = _slab_masses_py(c)
     if _u01(g) * (wp + wt) < wp:
-        if gam == 0:
-            return c['zlo'] + wp * _u01(g)
-        f = gam * wp * np.exp(gam * (c['zhi'] - zt))     # drawn down from the top, as in the kernel
-        return zt + np.log(1.0 - _u01(g) * f) / gam
+        return c['zlo'] + wp * _u01(g)
     while True:
-        t = ct + g.standard_normal() * sdt if gam != 0 else abs(g.standard_normal()) * sdt
+        t = abs(g.standard_normal()) * sdt
         if 0.0 <= t <= lim:
             return c['zhi'] + t
 
@@ -3088,8 +2884,7 @@ def _sweep_spikeslab_numpy(T, X, R, g, i, SM, LOD):
     for k in range(X.shape[0]):
         xi = X[k, i]
         c = dict(zlo=T.zlo if T.zlo_vec is None else T.zlo_vec[i], zhi=T.zhi, k=0.0, ku=0.0 if T.ku_vec is None else T.ku_vec[i],
-                 zmin=np.log(lo) if lo > 0 else -np.inf, zmax=np.log(hi), mu=0.0, inv2s2=0.0, pk=1, muz=0.0, kz=0.0, m0=1.0,
-                 gam=T.gam)
+                 zmin=np.log(lo) if lo > 0 else -np.inf, zmax=np.log(hi), mu=0.0, inv2s2=0.0, pk=1, m0=1.0)
         dot = aa = 0.0
         blo, bhi = -np.inf, np.inf                       # the rates the band allows x_i
         if not empty:
@@ -3160,16 +2955,15 @@ def _ss_on_lp_py(T, i, m, lod):
         return -np.inf
     zl = T.zlo if T.zlo_vec is None else float(T.zlo_vec[i])
     ku = 0.0 if T.ku_vec is None else float(T.ku_vec[i])
-    gam = T.gam
     if z < zl:
         return -np.inf
     if z > T.zhi:
         if not ku > 0:
             return -np.inf
-        p = -(z - T.zhi) ** 2 * ku + gam * z
+        p = -(z - T.zhi) ** 2 * ku
     else:
-        p = gam * z
-    wp, wt = _slab_masses_py(dict(zlo=zl, zhi=T.zhi, ku=ku, zmax=zmax), gam)[:2]
+        p = 0.0
+    wp, wt = _slab_masses_py(dict(zlo=zl, zhi=T.zhi, ku=ku, zmax=zmax))[:2]
     off_ = T.ss.get('off')                               # NEUTRAL_PRIOR: the rupture's own offset
     return lod[T.ss['bins'][i]] + (0.0 if off_ is None else float(off_[i])) + p - np.log(wp + wt)
 
@@ -3252,45 +3046,14 @@ def swaps_numpy(T, X, R, g, nacc, LOD=None):
                 nacc[k] += 1
 
 
-def sweeps_numpy(T, X, R, g, nsweeps, MUZ=None, KZ=None, SM=None, LOD=None):
-    s2 = T.sigma ** 2
+def sweeps_numpy(T, X, R, g, nsweeps, SM=None, LOD=None):
     for _ in range(nsweeps):
         for i in range(T.n):
             if T.pkind == 3:
                 _sweep_spikeslab_numpy(T, X, R, g, i, SM, LOD)
                 continue
-            if T.pkind >= 1:
-                _sweep_logbox_numpy(T, X, R, g, i, MUZ, KZ)
-                continue
-            p0, p1 = T.indptr[i], T.indptr[i + 1]
-            lo, hi, be = T.lo[i], T.hi[i], T.beta[i]
-            if p1 == p0:
-                u = g.random(X.shape[0])
-                w = hi - lo
-                X[:, i] = lo + u * w if abs(be) * w < 1e-12 else lo - np.log1p(u * np.expm1(-be * w)) / be
-                continue
-            rows, vals = T.indices[p0:p1], T.data[p0:p1]
-            v = T.inv_csq[i]
-            sd = T.sigma * np.sqrt(v)
-            xi = X[:, i].copy()
-            mu = xi - (R[:, rows] @ vals) * v - s2 * v * be
-            li, hi_ = np.full(len(xi), lo), np.full(len(xi), hi)
-            if T.rlo is not None:                        # the band's limits on each chain's x_i
-                bb = np.array([_band_bounds_np(T, R[k, rows], rows, vals, xi[k]) for k in range(len(xi))])
-                li, hi_ = np.maximum(li, bb[:, 0]), np.minimum(hi_, bb[:, 1])
-            a, b = (li - mu) / sd, (hi_ - mu) / sd
-            xn = np.empty_like(mu)
-            tl, th = a >= 0, b <= 0
-            md = ~(tl | th)
-            if tl.any():
-                xn[tl] = li[tl] + sd * _tail_off_np(g, a[tl], (b - a)[tl])
-            if th.any():
-                xn[th] = hi_[th] - sd * _tail_off_np(g, -b[th], (b - a)[th])
-            if md.any():
-                xn[md] = mu[md] + sd * _mid_np(g, a[md], b[md])
-            np.clip(xn, lo, hi, out=xn)
-            X[:, i] = xn
-            R[:, rows] += np.outer(xn - xi, vals)
+            _sweep_logbox_numpy(T, X, R, g, i)          # pkind 1 (the flat and exponential priors' truncated
+                                                        # normals went in stage 2 of the option removals)
 
 
 def _slice1(g, f, x0, w, m=400):
@@ -3316,94 +3079,6 @@ def _slice1(g, f, x0, w, m=400):
             R = x1
 
 
-class LogNormalHier:
-    """Hierarchical prior: log10 m_i ~ Normal(mu_b(i), s^2), a centre per bin and a shared spread s.
-    Hyperpriors: s uniform on s_range (decades); mu_b ~ Normal(mu_prior[0], mu_prior[1]^2) (log10 units).
-    Each block: a centred update (mu_b conjugate, s by slice sampling, given all rates) and a non-centred one
-    (rescaling the rates with the standardized deviations fixed, using the likelihood): ASIS, Yu & Meng (2011).
-    fixed = (mu_b array, s) holds the hyperparameters fixed (used in tests)."""
-
-    def __init__(self, bins, s_range=(0.05, 5.0), mu_prior=(-6.0, 10.0), fixed=None, strong=None, s_fixed=None):
-        self.bins = np.ascontiguousarray(bins, np.int64)
-        self.B = int(self.bins.max()) + 1
-        self.nb = np.bincount(self.bins, minlength=self.B).astype(float)
-        self.ulo, self.uhi = np.log(s_range[0] * LN10), np.log(s_range[1] * LN10)
-        self.m0, self.v0 = mu_prior[0] * LN10, (mu_prior[1] * LN10) ** 2
-        self.s_range, self.mu_prior, self.fixed = tuple(s_range), tuple(mu_prior), fixed
-        # partial non-centring: rates flagged 'strong' (data-pinned, chosen in advance) stay put when the
-        # hyperparameters move; the others move with them (standardized deviations held fixed)
-        self.strong = None if strong is None else np.ascontiguousarray(strong, bool)
-        self.s_fixed = s_fixed                 # hold the spread fixed (decades) and learn only the bin centres
-
-    def init(self, Z):
-        if self.fixed is not None:
-            mu = np.tile(np.asarray(self.fixed[0], float) * LN10, (Z.shape[0], 1))
-            return mu, np.full(Z.shape[0], self.fixed[1] * LN10)
-        mu = np.stack([np.bincount(self.bins, weights=z, minlength=self.B) / np.maximum(self.nb, 1) for z in Z])
-        if self.s_fixed is not None:
-            return mu, np.full(Z.shape[0], self.s_fixed * LN10)
-        tau = np.sqrt(np.mean((Z - mu[:, self.bins]) ** 2, 1))
-        return mu, np.clip(tau, np.exp(self.ulo) * 1.001, np.exp(self.uhi) * 0.999)
-
-    def update(self, g, T, z, mu, tau):
-        if self.fixed is not None:
-            return z, mu, tau
-        n, b = len(z), self.bins
-        # centred: mu_b | z, tau (conjugate normal), then tau | z, mu (slice in u = log tau; flat prior on tau)
-        sb = np.bincount(b, weights=z, minlength=self.B)
-        prec = self.nb / tau ** 2 + 1.0 / self.v0
-        mu = (sb / tau ** 2 + self.m0 / self.v0) / prec + g.standard_normal(self.B) / np.sqrt(prec)
-        ss = float(np.sum((z - mu[b]) ** 2))
-        f = lambda u: (-(n - 1) * u - 0.5 * ss * np.exp(-2 * u)) if self.ulo <= u <= self.uhi else -np.inf
-        if self.s_fixed is None:
-            tau = float(np.exp(_slice1(g, f, np.log(tau), 0.05)))
-        # (partially) non-centred: weakly informed rates keep their standardized deviations eta and move with the
-        # hyperparameters; data-pinned rates ('strong', fixed in advance) keep their values. Both updates use the likelihood.
-        S = self.strong if self.strong is not None else np.zeros(n, bool)
-        W = ~S
-        nS = int(S.sum())
-
-        def loglik(m):
-            r = T.G @ m - T.d
-            return -0.5 * float(r @ r) / T.sigma ** 2
-        base = mu[b]
-        eta = (z - base) / tau
-        ssS = float(np.sum((z[S] - base[S]) ** 2))
-        mS = np.exp(z[S])
-
-        def m_of(u):
-            m = np.empty(n)
-            m[W] = np.exp(base[W] + np.exp(u) * eta[W])
-            m[S] = mS
-            return m
-        f = lambda u: (loglik(m_of(u)) - nS * u - 0.5 * ssS * np.exp(-2 * u) + u) if self.ulo <= u <= self.uhi else -np.inf
-        if self.s_fixed is None:
-            tau = float(np.exp(_slice1(g, f, np.log(tau), 0.05)))
-        z = np.where(W, base + tau * eta, z)
-        m = np.exp(z)
-        r = T.G @ m - T.d
-        Y = (T.G @ sp.csc_matrix((m * W, (np.arange(n), b)), shape=(n, self.B))).toarray()
-        for k in range(self.B):
-            if self.nb[k] == 0:
-                continue
-            yb = Y[:, k]
-            rr, ry, yy = float(r @ r), float(r @ yb), float(yb @ yb)
-            zSk = z[S & (b == k)]
-
-            def fb(dl):
-                e1 = np.expm1(dl)
-                c2 = rr + 2 * e1 * ry + e1 * e1 * yy
-                lp = -0.5 * (mu[k] + dl - self.m0) ** 2 / self.v0 - 0.5 * float(np.sum((zSk - mu[k] - dl) ** 2)) / tau ** 2
-                return lp - 0.5 * c2 / T.sigma ** 2
-            dl = _slice1(g, fb, 0.0, 0.1)
-            if dl != 0.0:
-                r = r + np.expm1(dl) * yb
-                mu[k] += dl
-                z[(b == k) & W] += dl
-        return z, mu, tau
-
-
-# ---------------------------------------------------------------- driver
 def seed_states(seed, K):
     ss = np.random.SeedSequence(seed).spawn(K)
     st = np.array([s.generate_state(4, np.uint64) for s in ss], dtype=np.uint64)
@@ -3492,7 +3167,7 @@ def np_theta_step(g, th, on, Tt):
     return np.where(acc, prop, th), int(acc.sum())
 
 def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=(), out=None, keep_samples=True, verbose=True,
-           swaps=False, transfers=False, hyper_every=None, stream=None, keep_draws=0, split_merge=False):
+           swaps=False, hyper_every=None, stream=None, keep_draws=0, split_merge=False):
     """Run K = X0.shape[0] chains.  Records every `thin` sweeps; draws after `burn` sweeps are kept.
     split_merge (with T.sm, set_split_merge): split/merge moves after each call of the sweeps (each sweep under
     spike-and-slab), T.sm['nprop'] proposals per chain each time.
@@ -3503,40 +3178,29 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
     a dense <out>_kept.npy before) with their chain and record numbers in <out>_kept_index.npy; the record number indexes
     the traces (chi2, sum_m), and record - burn // thin indexes the stored draws.  It only records: the chains are the
     same with or without it."""
+    if T.pkind not in (1, 3):                      # the flat and exponential priors (pkind 0) and the hierarchical one (2)
+        raise ValueError(f'prior kind {T.pkind}: removed in stage 2 of the option removals; give the Target a log-box '
+                         '(logbox=) or spike-and-slab (pkind 3) prior')   # (the kernels would treat it as a log-box with no floor)
     lib = build_kernel() if backend == 'c' else None
     if backend == 'c' and lib is None:
         backend = 'numpy'
     if T.mstep is not None and backend != 'c':
-        raise ValueError('--mfd-step-sd is implemented in the C kernel only (backend c)')
+        raise ValueError('the MFD steps\' term (T.mstep) is implemented in the C kernel only (backend c)')
     sc = getattr(T, 'scale', None)                       # per-rupture scale: the sampler works on u = m / scale
     X = T.init(X0 if sc is None else np.asarray(X0, np.float64) / sc)
     K = X.shape[0]
     swaps = bool(swaps and T.pairs is not None)
     nacc = np.zeros(K, np.int64)
-    transfers = bool(transfers and T.dirs is not None)
-    tstats = np.zeros((K, 2), np.int64)
-    if transfers and backend != 'c':
-        raise NotImplementedError('transfer moves need the C kernel')
-    if transfers and T.pkind == 2:
-        raise NotImplementedError('transfer moves are not implemented for the hierarchical prior')
-    if T.split is not None and (transfers or T.pkind != 3):
-        raise NotImplementedError('the split misfit (--cfm-sliprates) is implemented for spike-and-slab without transfer moves')
-    if T.rlo is not None and (transfers or T.pkind == 2):
-        raise NotImplementedError('the band is not implemented for transfer moves or the hierarchical prior')
+    if T.split is not None and T.pkind != 3:
+        raise NotImplementedError('the split misfit (--cfm-sliprates) is implemented for spike-and-slab')
     split_merge = bool(split_merge and getattr(T, 'sm', None) is not None)
     smstats = np.zeros((K, 4), np.int64)                 # --split-merge, per chain: splits tried, accepted; merges tried,
-    if split_merge and (backend != 'c' or T.pkind != 3 or T.ss is None or transfers):   # accepted (the MFD term: since
-        raise NotImplementedError('split/merge moves (--split-merge) need spike-and-slab and the C kernel, without '   # 2026-11-26)
-                                  'transfer moves')
+    if split_merge and (backend != 'c' or T.pkind != 3 or T.ss is None):   # accepted (the MFD term: since 2026-11-26)
+        raise NotImplementedError('split/merge moves (--split-merge) need spike-and-slab and the C kernel')
     if split_merge and getattr(T, 'ss_fold', None) is not None and T.split is not None:
         nb_, ne_ = int(T.ss_fold['NB']), int(T.ss_fold['NB']) + int(T.ss_fold['NSR'])   # the folded rows are Gaussian with
         if not (np.all(T.split['L2'][nb_:ne_] == 1.0) and np.all(T.split['H2'][nb_:ne_] == 1.0)):   # weight 1 in the
             raise NotImplementedError('split/merge moves: the folded summed slip rates\' rows have weights other than 1')   # passes
-    H = T.hier
-    MUZ, KZ = np.zeros((K, T.n)), np.zeros(K)
-    if H is not None:
-        hmu, htau = H.init(np.log(X))
-        MUZ, KZ = np.ascontiguousarray(hmu[:, H.bins]), 0.5 / htau ** 2
     SS = T.ss if T.pkind == 3 else None
     SM, LOD = np.zeros((K, T.n)), np.zeros((K, SS['B'] if SS is not None else 1))   # LOD: log odds per chain and bin
     smbins = np.zeros((K, LOD.shape[1], 4, 6), np.int64) if split_merge else None   # --split-merge by A's bin and size
@@ -3692,17 +3356,17 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
         tr['group_names'] = np.array(T.vc['names'])
         tr['group_expect'] = T.vc['E'].copy()
     t0 = time.time()                                     # not sampling
-    he = thin if ((H is None and SS is None) or not hyper_every) else max(1, min(int(hyper_every), thin))
+    he = thin if (SS is None or not hyper_every) else max(1, min(int(hyper_every), thin))
     if collapse and not (T.mstep is not None and T.mstep.get('joint')):   # --collapse: nothing to draw between sweeps, so
         he = thin                                                         # the kernel runs each recording interval whole
     for rec in range(n_rec):
         done = 0
-        while done < thin:                                   # hierarchical prior: hyperparameters every `he` sweeps
+        while done < thin:                                   # spike-and-slab: the fractions on every `he` sweeps
             ns = min(he, thin - done)
             if backend == 'c':
-                sweeps_c(lib, T, X, R, rng, ns, threads, MUZ, KZ, SM, LOD, KC, CNT if SS is not None else None)
+                sweeps_c(lib, T, X, R, rng, ns, threads, SM, LOD, KC, CNT if SS is not None else None)
             else:
-                sweeps_numpy(T, X, R, g, ns, MUZ, KZ, SM, LOD)
+                sweeps_numpy(T, X, R, g, ns, SM, LOD)
             done += ns
             if SS is not None and not collapse:
                 update_pi(counted=backend == 'c')
@@ -3710,18 +3374,10 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
                 splitmerge_c(lib, T, X, R, rng, smstats, threads, LOD, KC, CNT, smbins)   # counts it changes, CNT, kept current)
             if T.mstep is not None and T.mstep.get('joint'):   # --mfd-gr-tau: each chain's b and level, given its bins
                 mjoint_update(T.mstep, R, g)
-            if H is not None:
-                for k in range(K):
-                    zk, hmu[k], htau[k] = H.update(g, T, np.log(X[k]), hmu[k].copy(), htau[k])
-                    X[k] = np.exp(zk)
-                MUZ[:], KZ[:] = hmu[:, H.bins], 0.5 / htau ** 2
-                R = T.residual(X)
         if backend == 'c':
             if swaps:
                 swaps_c(lib, T, X, R, rng, nacc, threads, LOD if SS is not None else None, KC,
                         CNT if SS is not None else None)
-            if transfers:
-                transfers_c(lib, T, X, R, rng, tstats, threads)
         elif swaps:
             swaps_numpy(T, X, R, g, nacc, LOD if SS is not None else None)
         if SS is not None:
@@ -3731,9 +3387,6 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
             SM[on] = X[on]                               # an "on" rupture's slab value is its rate (swaps move rates)
             tr.setdefault('hyper_pi', np.zeros((K, n_rec, SS['B'])))[:, rec] = pib
             tr.setdefault('n_on', np.zeros((K, n_rec)))[:, rec] = on.sum(1)
-        if H is not None:
-            tr.setdefault('hyper_s', np.zeros((K, n_rec)))[:, rec] = htau / LN10
-            tr.setdefault('hyper_mu', np.zeros((K, n_rec, H.B)))[:, rec] = hmu / LN10
         R = T.residual(X)                                    # exact recompute: no drift
         Rd = R if nd == T.N else R[:, :nd]                   # the data rows (after them, the balance term's)
         y = Rd + T.d[:nd]
@@ -3937,7 +3590,6 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
         lib.ss_collapse(0, 1.0, 1.0, None)               # --collapse: off again, for the library's next caller
     tr['collapse'] = bool(collapse)
     tr['swap_rate'] = nacc / max(1, n_rec * (len(T.pairs[0]) if swaps else 1)) if swaps else np.zeros(K)
-    tr['transfer_stats'] = tstats       # per chain: moves made, moves involving a rate above 1e-6
     if split_merge:                     # per chain: splits tried (a triple to split into), accepted; merges tried, accepted;
         tr['split_merge'] = smstats     # of nprop proposals per chain each sweep
         tr['split_merge_bins'] = smbins   # per chain, A's bin and size class: the four counts and two undo counts
@@ -3949,8 +3601,7 @@ def sample(T, X0, sweeps, burn, thin, backend='c', threads=1, seed=0, monitor=()
             samp.flush()
             extra = {'post_' + k: v for k, v in summarize_samples(samp).items()}
         np.savez(f'{out}.npz', **tr, **extra, burn=burn, thin=thin, backend=backend,
-                 logbox=np.array(T.logbox if T.logbox is not None else [np.nan] * 3, float),
-                 lognormal_bins=H.bins if H is not None else np.zeros(0, int))
+                 logbox=np.array(T.logbox if T.logbox is not None else [np.nan] * 3, float))
         if ST is not None:
             np.savez_compressed(f'{out}_stream.npz', **ST, clip=stream['clip'], hist_lo=stream['hist_lo'], hist_w=stream['hist_w'],
                      det=stream['det'], n_keep=n_keep, chains=K)
@@ -4097,109 +3748,6 @@ def lb_grid(G, d, s2, se, a=-3.0):
     return [np.sum(P * U1), np.sum(P * U2)]
 
 
-def selftest(backends=('c', 'numpy')):
-    from scipy.stats import truncnorm
-    ok = True
-    print('1) 1-D conditional 30 sd beyond the lower bound: N(-30, 1) on [0, 1]')
-    T = Target(np.array([[1.0]]), np.array([-30.0]), 1.0, 0.0, 1.0)
-    ex = truncnorm(30, 31, loc=-30, scale=1)
-    for be in backends:
-        tr = sample(T, np.zeros((4, 1)), 50000, 0, 1, backend=be, monitor=[0], verbose=False, keep_samples=False)
-        x = tr['mon'][:, :, 0]
-        se = x.std() / np.sqrt(ess(x))
-        z = (x.mean() - ex.mean()) / se
-        ok &= abs(z) < 4
-        print(f'   {be:6s} mean {x.mean():.6f} (exact {ex.mean():.6f}, z = {z:+.2f}), sd {x.std():.6f} (exact {ex.std():.6f})')
-    print('2) 2-D correlated, both walls active, flat and exponential prior, vs grid integration')
-    G = np.array([[1.0, 0.8], [0.6, 1.0]])
-    d = np.array([0.3, -0.1])
-    for beta in [np.zeros(2), np.array([2.0, 0.5])]:
-        T = Target(G, d, 0.4, 0.0, 1.0, beta)
-        u = np.linspace(0, 1, 2001)
-        A, B = np.meshgrid(u, u, indexing='ij')
-        Rr = G[0, 0] * A + G[0, 1] * B - d[0], G[1, 0] * A + G[1, 1] * B - d[1]
-        P = np.exp(-(Rr[0] ** 2 + Rr[1] ** 2) / (2 * 0.16) - beta[0] * A - beta[1] * B)
-        P /= P.sum()
-        ex = [np.sum(P * A), np.sum(P * B), np.sqrt(np.sum(P * A ** 2) - np.sum(P * A) ** 2)]
-        for be in backends:
-            tr = sample(T, np.full((4, 2), 0.5), 40000, 1000, 1, backend=be, monitor=[0, 1], verbose=False, keep_samples=False)
-            x = tr['mon'][:, 1000:]
-            zs = [(x[..., j].mean() - ex[j]) / (x[..., j].std() / np.sqrt(ess(x[..., j]))) for j in (0, 1)]
-            ok &= all(abs(z) < 4 for z in zs)
-            print(f'   beta={beta}  {be:6s} means ({x[..., 0].mean():.4f}, {x[..., 1].mean():.4f}) exact ({ex[0]:.4f}, {ex[1]:.4f}) '
-                  f'z = ({zs[0]:+.2f}, {zs[1]:+.2f});  sd1 {x[..., 0].std():.4f} exact {ex[2]:.4f}')
-    G = np.array([[1.0, 0.8], [0.6, 1.0]])
-    d = np.array([0.3, -0.1])
-
-    def check(T, X0, ex, transform, label, n_c=40000, n_np=8000, swaps=False):
-        nonlocal ok
-        for be in backends:
-            tr = sample(T, X0, n_c if be == 'c' else n_np, 1000, 1, backend=be, monitor=[0, 1], verbose=False,
-                        keep_samples=False, swaps=swaps)
-            x = transform(tr['mon'][:, 1000:])
-            zs = [(x[..., j].mean() - ex[j]) / (x[..., j].std() / np.sqrt(ess(x[..., j]))) for j in (0, 1)]
-            good = all(abs(z) < 4 for z in zs)
-            ok &= good
-            extra = f'; swap acceptance {tr["swap_rate"].mean():.2f}' if swaps else ''
-            print(f'   {label:34s} {be:6s} ({x[..., 0].mean():+.4f}, {x[..., 1].mean():+.4f}) exact ({ex[0]:+.4f}, {ex[1]:+.4f}) '
-                  f'z = ({zs[0]:+.2f}, {zs[1]:+.2f}){extra}')
-
-    print('3) log-box prior (flat in log10 m on [-3, 0]), soft (sd 0.5 decade) and hard edges; E[log10 m] vs grid')
-    for se in (0.5, 0.0):
-        T = Target(G, d, 0.4, 0.0, 1.0, logbox=(-3, 0, se))
-        check(T, np.full((4, 2), 0.1), lb_grid(G, d, 0.16, se), np.log10, f'Gaussian likelihood, edge sd {se}')
-    print('4) swap moves between two near-duplicate columns, flat prior (E[m]) and log-box prior (E[log10 m]), vs grid')
-    G2 = np.array([[1.0, 0.98], [0.5, 0.53]])
-    d2 = np.array([0.4, 0.2])
-    pairs = (np.array([0]), np.array([1]), np.array([G2[:, 0] @ G2[:, 1]]))
-    u = np.linspace(0, 1, 2001)
-    M1, M2 = np.meshgrid(u, u, indexing='ij')
-    P = np.exp(-((G2[0, 0] * M1 + G2[0, 1] * M2 - d2[0]) ** 2 + (G2[1, 0] * M1 + G2[1, 1] * M2 - d2[1]) ** 2) / (2 * 0.09))
-    P /= P.sum()
-    check(Target(G2, d2, 0.3, 0.0, 1.0, pairs=pairs), np.tile([0.4, 0.0], (4, 1)), [np.sum(P * M1), np.sum(P * M2)],
-          lambda x: x, 'flat prior + swaps', swaps=True)
-    check(Target(G2, d2, 0.3, 0.0, 1.0, logbox=(-3, 0, 0.5), pairs=pairs), np.tile([0.4, 1e-3], (4, 1)),
-          lb_grid(G2, d2, 0.09, 0.5), np.log10, 'log-box prior + swaps', swaps=True)
-    print('5) transfer moves (one rate against two that nearly reproduce its column); 3-D grids and with/without check')
-    from scipy.optimize import nnls
-    from cru_common import make_dirs
-    G3 = np.array([[1.0, 1.0, 0.0], [1.0, 0.0, 1.0], [0.5, 0.3, 0.25]])
-    d3 = np.array([0.5, 0.4, 0.3])
-    c3, _ = nnls(G3[:, 1:], G3[:, 0])
-    D3 = make_dirs(G3, [(np.array([0, 1, 2]), np.r_[1.0, -c3])])
-
-    def grid3(lb, s2=0.09):
-        u = np.linspace(-6.0, 0.0, 121) if lb else np.linspace(0.0, 1.0, 121)
-        M = 10 ** u if lb else u
-        f = np.where(u < -3, np.exp(-(u + 3) ** 2 / (2 * 0.25)), 1.0) if lb else np.ones_like(u)
-        f = f * np.r_[0.5, np.ones(len(u) - 2), 0.5]          # trapezoid weights: the density need not vanish at the walls
-        A, B, C = np.meshgrid(M, M, M, indexing='ij')
-        chi = sum((G3[r, 0] * A + G3[r, 1] * B + G3[r, 2] * C - d3[r]) ** 2 for r in range(3))
-        Pg = np.exp(-chi / (2 * s2)) * f[:, None, None] * f[None, :, None] * f[None, None, :]
-        Pg /= Pg.sum()
-        V = [np.log10(A), np.log10(B), np.log10(C)] if lb else [A, B, C]
-        return [float(np.sum(Pg * v)) for v in V]
-
-    def zs3(x, ex):
-        return [(x[..., j].mean() - ex[j]) / (x[..., j].std() / np.sqrt(ess(x[..., j]))) for j in range(3)]
-    for lb, label in [((-3, 0, 0.5), 'log-box prior'), (None, 'flat prior   ')]:
-        ex = grid3(lb is not None)
-        tf = np.log10 if lb is not None else (lambda v: v)
-        out = []
-        for use in (True, False):
-            T = Target(G3, d3, 0.3, 0.0, 1.0, logbox=lb, dirs=D3)
-            tr = sample(T, np.tile([0.2, 0.3, 0.2], (4, 1)), 40000, 1000, 1, backend='c', monitor=[0, 1, 2],
-                        verbose=False, keep_samples=False, transfers=use)
-            out.append(tf(tr['mon'][:, 1000:]))
-        z = zs3(out[0], ex)
-        ok &= all(abs(v) < 4 for v in z)
-        print(f'   {label} + transfers: ({", ".join(f"{v:+.4f}" for v in out[0].mean((0, 1)))}) exact '
-              f'({", ".join(f"{v:+.4f}" for v in ex)}) z = ({", ".join(f"{v:+.2f}" for v in z)}); '
-              f'ESS of rate 1 with/without transfers: {ess(out[0][..., 0]):.0f} / {ess(out[1][..., 0]):.0f}')
-    print('SELFTEST', 'PASSED' if ok else 'FAILED')
-    return ok
-
-
 def selftest_zlo(backends=('c', 'numpy')):
     """Per-coordinate lower edges: a 2-rate problem whose rates have different lower edges, against a grid integral."""
     print('per-coordinate lower edges of the log-box prior: posterior means of log10 m vs grid integral')
@@ -4269,12 +3817,12 @@ def selftest_edges(backends=('c', 'numpy')):
     return ok
 
 
-def selftest_spikeslab(backends=('c', 'numpy'), gam=0.0, collapse=False):
+def selftest_spikeslab(backends=('c', 'numpy'), collapse=False):
     """Spike-and-slab: 2 rates in one bin, with different slab floors and soft tops and the fraction on integrated out
     under Beta(1, 1); P(on) and E[log10 m | on] against exact values from enumerating the on/off states on a grid.
-    gam = 1/2: the square-root slab (density m^-1/2 below the top)."""
+    (The square-root slab's case, gam = 1/2, went with the slab's tilt in stage 2 of the option removals.)"""
     from scipy.special import betaln
-    print('spike-and-slab prior' + (' (square-root slab)' if gam else '') + (' (--collapse)' if collapse else '')
+    print('spike-and-slab prior' + (' (--collapse)' if collapse else '')
           + ': P(on) and E[log10 m | on] vs exact enumeration and grid integrals')
     Gs = sp.csc_matrix(np.array([[1.0, 0.7], [0.5, 1.0]]))
     d, sig, lo10, su, a_, b_ = np.array([0.6, 0.3]), 0.1, np.array([-3.0, -5.0]), np.array([0.05, 0.15]), 1.0, 1.0
@@ -4283,7 +3831,7 @@ def selftest_spikeslab(backends=('c', 'numpy'), gam=0.0, collapse=False):
     for ui, sv in zip(u, su):                        # slab mass per grid node (trapezoid weights, normalized)
         w = np.full(len(ui), ui[1] - ui[0])
         w[[0, -1]] *= 0.5
-        f = np.where(ui > 0, np.exp(-ui ** 2 / (2 * sv ** 2)), 1.0) * w * 10.0 ** (gam * ui)   # tilt: m^gam per log m
+        f = np.where(ui > 0, np.exp(-ui ** 2 / (2 * sv ** 2)), 1.0) * w
         gw.append(f / f.sum())
     L = lambda m1, m2: np.exp(-0.5 * ((m1 + 0.7 * m2 - d[0]) ** 2 + (0.5 * m1 + m2 - d[1]) ** 2) / sig ** 2)
     pg = [np.exp(betaln(a_ + k, b_ + 2 - k) - betaln(a_, b_)) for k in range(3)]   # one on/off pattern with k on
@@ -4301,7 +3849,6 @@ def selftest_spikeslab(backends=('c', 'numpy'), gam=0.0, collapse=False):
         T.ku_vec = np.ascontiguousarray(1.0 / (2.0 * (su * LN10) ** 2))
         T.pkind = 3
         T.ss = dict(bins=np.zeros(2, np.int64), B=1, nb=np.array([2.0]), a=a_, b=b_, collapse=collapse)
-        T.gam = gam
         K, sw = (8, 40000) if be == 'c' else (4, 4000)
         tr = sample(T, np.full((K, 2), 0.3), sw, sw // 10, 1, be, 1, 7, monitor=(0, 1), verbose=False, keep_samples=False)
         Mo = tr['mon'][:, sw // 10:, :]
@@ -4316,7 +3863,7 @@ def selftest_spikeslab(backends=('c', 'numpy'), gam=0.0, collapse=False):
                   f'E[log10 m | on] {uu.mean():.4f} (exact {e_u[i]:.4f}, z {zu:+.2f})')
         pi = tr['hyper_pi'][:, sw // 10:, 0]
         print(f'   {be:5s} fraction on: mean {pi.mean():.4f} (exact {(a_ + p_on[0] + p_on[1]) / (a_ + b_ + 2):.4f})')
-    print('SELFTEST (spike-and-slab' + (', square-root slab' if gam else '') + (', --collapse' if collapse else '') + ')',
+    print('SELFTEST (spike-and-slab' + (', --collapse' if collapse else '') + ')',
           'PASSED' if ok else 'FAILED')
     return ok
 
@@ -4359,7 +3906,7 @@ def selftest_balance(backends=('c', 'numpy')):
         print(f'   {wt}: relative shortfalls {np.round(s_, 4)} recovered; zero model {np.round(zero, 4)} (A {np.round(A, 4)}); '
               f'shares of a measurement {np.round(share, 3)}: ' + ('yes' if ok_r else 'NO'))
         for be in backends:
-            T = Target(sp.vstack([P['G'], B]), np.r_[d, b], 0.5, 0.0, 10.0)
+            T = Target(sp.vstack([P['G'], B]), np.r_[d, b], 0.5, 0.0, 10.0, logbox=(-3.0, 1.0, 0.0))   # a prior the kernels keep
             T.n_data, T.balance = 8, dict(A=A, names=[t['name'] for t in info])
             tr = sample(T, np.full((2, 6), 0.3), 60, 0, 1, be, 1, 5, monitor=np.arange(6), verbose=False, keep_samples=False)
             M_ = tr['mon']                                # every rate, every draw
@@ -4374,7 +3921,7 @@ def selftest_balance(backends=('c', 'numpy')):
     # with the summed slip rates' rows (--slip-sum) after the balance term's: three terms, each recorded on its own
     Cs, cs = np.abs(g.normal(0.8, 0.3, (2, 6))), np.array([1.5, 2.5])
     for be in backends:
-        T = Target(sp.vstack([P['G'], B, sp.csr_matrix(Cs)]), np.r_[d, b, cs], 0.5, 0.0, 10.0)
+        T = Target(sp.vstack([P['G'], B, sp.csr_matrix(Cs)]), np.r_[d, b, cs], 0.5, 0.0, 10.0, logbox=(-3.0, 1.0, 0.0))
         T.n_data, T.n_bal, T.balance = 8, 8 + len(b), dict(A=A, names=[t['name'] for t in info])
         T.slip_sum = dict(expect=2.0)
         tr = sample(T, np.full((2, 6), 0.3), 60, 0, 1, be, 1, 6, monitor=np.arange(6), verbose=False, keep_samples=False)
@@ -6056,12 +5603,12 @@ def selftest_band(backends=('c', 'numpy')):
     factor F of its target, against
     grid integrals restricted to the band: spike-and-slab (P(on) and E[log10 m | on], F = 1.3, where the band forbids the
     first rate's off state), a log-box prior with swap
-    moves between near-duplicate columns (E[log10 m], F = 2) and the flat prior's truncated normals with a top per rupture
-    (E[m], F = 1.25; the linear prior's case before its removal);
+    moves between near-duplicate columns (E[log10 m], F = 2) (the flat prior's truncated normals with a top per rupture,
+    the linear prior's case before them, went with the flat prior in November 2026);
     with each, how far the exact answer without the band lies, and that no recorded draw leaves the band."""
     from scipy.special import betaln
     print('the band: spike-and-slab, positivity, MFD monotonicity (flat and with a capped rise), the plate rate, a log-box '
-          'prior with swaps and truncated normals with a top per rupture vs grid integrals within their limits')
+          'prior with swaps vs grid integrals within their limits')
     ok = True
     inside = lambda Y, d, F: np.all((Y >= d / F) & (Y <= d * F), axis=-1)
 
@@ -6354,90 +5901,9 @@ def selftest_band(backends=('c', 'numpy')):
         print(f'   {be:5s} log-box + swaps: E[log10 m] ({x[..., 0].mean():+.4f}, {x[..., 1].mean():+.4f}) exact ({ex[0]:+.4f}, '
               f'{ex[1]:+.4f}) z = ({zs[0]:+.2f}, {zs[1]:+.2f}); without the band ({ex_free[0]:+.4f}, {ex_free[1]:+.4f}); '
               f'swap acceptance {tr["swap_rate"].mean():.2f}')
-    # truncated normals (pkind 0) with a top per rupture: the former linear-prior test's problem
-    G3, d3, sig3, top, F3 = np.array([[1.0, 0.7], [0.5, 1.0]]), np.array([0.6, 0.45]), 0.1, np.array([0.3, 1.0]), 1.25
-    ul = [np.linspace(0.0, t, 3001) for t in top]
-    A, B = np.meshgrid(ul[0], ul[1], indexing='ij')
-    Y = np.stack([A + 0.7 * B, 0.5 * A + B], -1)
-    Pg = np.exp(-np.sum((Y - d3) ** 2, -1) / (2 * sig3 ** 2))
-    ex_free = [np.sum(Pg * A) / Pg.sum(), np.sum(Pg * B) / Pg.sum()]
-    Pg = Pg * inside(Y, d3, F3)
-    ex = [np.sum(Pg * A) / Pg.sum(), np.sum(Pg * B) / Pg.sum()]
-    for be in backends:
-        T = Target(sp.csc_matrix(G3), d3, sig3, 0.0, top)
-        T.set_band(F3, [0, 1])
-        K, sw = (8, 40000) if be == 'c' else (4, 8000)
-        tr = sample(T, np.full((K, 2), 0.3), sw, 1000, 1, be, 1, 13, monitor=(0, 1), verbose=False, keep_samples=False)
-        x = tr['mon'][:, 1000:]
-        ok &= int(tr['band_outside'].max()) == 0 and bool(inside(x @ G3.T, d3, F3).all())
-        zs = [z(x[..., j], ex[j]) for j in (0, 1)]
-        ok &= all(abs(v) < 4 for v in zs)
-        print(f'   {be:5s} per-rupture tops: E[m] ({x[..., 0].mean():.4f}, {x[..., 1].mean():.4f}) exact ({ex[0]:.4f}, {ex[1]:.4f}) '
-              f'z = ({zs[0]:+.2f}, {zs[1]:+.2f}); without the band ({ex_free[0]:.4f}, {ex_free[1]:.4f})')
     print('SELFTEST (band)', 'PASSED' if ok else 'FAILED')
     return bool(ok)
 
-
-
-def selftest_hier(backends=('c', 'numpy')):
-    """Hierarchical lognormal prior: (1) rate updates with fixed hyperparameters vs a grid in log rate;
-    (2) with the likelihood switched off, the full sampler must reproduce the hyperpriors."""
-    ok = True
-    print('6) hierarchical lognormal prior, hyperparameters fixed (mu = 0.1, s = 0.65 decade); E[ln m] vs grid')
-    G = np.array([[1.0, 0.8], [0.6, 1.0]])
-    d = np.array([0.3, -0.1])
-    mu, tau = np.log(0.1), 1.5
-    zz = np.linspace(mu - 9 * tau, mu + 9 * tau, 1601)
-    A, B = np.meshgrid(zz, zz, indexing='ij')
-    M1, M2 = np.exp(A), np.exp(B)
-    Pg = np.exp(-((G[0, 0] * M1 + G[0, 1] * M2 - d[0]) ** 2 + (G[1, 0] * M1 + G[1, 1] * M2 - d[1]) ** 2) / (2 * 0.16)
-                - ((A - mu) ** 2 + (B - mu) ** 2) / (2 * tau ** 2))
-    Pg /= Pg.sum()
-    ex = [np.sum(Pg * A), np.sum(Pg * B)]
-    for be in backends:
-        H = LogNormalHier(np.zeros(2, int), fixed=(np.array([np.log10(0.1)]), tau / LN10))
-        T = Target(G, d, 0.4, 0.0, 1.0, lognormal=H)
-        tr = sample(T, np.full((4, 2), 0.1), 40000 if be == 'c' else 8000, 1000, 1, backend=be, monitor=[0, 1],
-                    verbose=False, keep_samples=False)
-        x = np.log(tr['mon'][:, 1000:])
-        zs = [(x[..., j].mean() - ex[j]) / (x[..., j].std() / np.sqrt(ess(x[..., j]))) for j in (0, 1)]
-        ok &= all(abs(z) < 4 for z in zs)
-        print(f'   {be:6s} ({x[..., 0].mean():+.4f}, {x[..., 1].mean():+.4f}) exact ({ex[0]:+.4f}, {ex[1]:+.4f}) z = ({zs[0]:+.2f}, {zs[1]:+.2f})')
-    print('7) likelihood switched off: full hierarchical sampler (rates + centred + non-centred updates) vs hyperpriors')
-    rng = np.random.default_rng(3)
-    G9 = rng.uniform(0.2, 1.0, (3, 12))
-    bins = np.repeat(np.arange(3), 4)
-    for be, strong in [(be, st) for be in backends for st in (None, np.tile([True, True, False, False], 3))]:
-        H = LogNormalHier(bins, s_range=(0.1, 2.0), mu_prior=(-6.0, 0.5), strong=strong)
-        T = Target(G9, np.ones(3), 1e6, 0.0, 1.0, lognormal=H)
-        nsw = 12000 if be == 'c' else 3000
-        tr = sample(T, np.full((4, 12), 1e-6), nsw, 500, 1, backend=be, verbose=False, keep_samples=False)
-        s = tr['hyper_s'][:, 500:]
-        mub = tr['hyper_mu'][:, 500:, :]
-        checks = [('E[s]', s, 1.05, None), ('sd[s]', s, None, np.sqrt(1.9 ** 2 / 12))] + \
-                 [(f'E[mu_{k}]', mub[..., k], -6.0, None) for k in range(3)]
-        out = []
-        for name, x, mean, sd in checks:
-            e = ess(x)
-            if mean is not None:
-                z = (x.mean() - mean) / (x.std() / np.sqrt(e))
-                out.append(f'{name} {x.mean():.3f} (exact {mean:.3f}, z {z:+.2f})')
-            else:
-                z = (x.std() - sd) / (sd / np.sqrt(2 * e))
-                out.append(f'{name} {x.std():.3f} (exact {sd:.3f}, z {z:+.2f})')
-            ok &= abs(z) < 4
-        print(f'   {be:6s} {"partial non-centring" if strong is not None else "full non-centring   "} ' + '; '.join(out))
-    for be in backends:
-        H = LogNormalHier(bins, s_range=(0.1, 2.0), mu_prior=(-6.0, 0.5), s_fixed=1.2)
-        T = Target(G9, np.ones(3), 1e6, 0.0, 1.0, lognormal=H)
-        tr = sample(T, np.full((4, 12), 1e-6), 12000 if be == 'c' else 3000, 500, 1, backend=be, verbose=False, keep_samples=False)
-        mub = tr['hyper_mu'][:, 500:, :]
-        zs = [(mub[..., k].mean() + 6.0) / (mub[..., k].std() / np.sqrt(ess(mub[..., k]))) for k in range(3)]
-        zsd = [(mub[..., k].std() - 0.5) / (0.5 / np.sqrt(2 * ess(mub[..., k]))) for k in range(3)]
-        ok &= all(abs(v) < 4 for v in zs + zsd) and np.allclose(tr['hyper_s'], 1.2)
-        print(f'   {be:6s} spread held at 1.2: bin centres mean z ({", ".join(f"{v:+.2f}" for v in zs)}), sd z ({", ".join(f"{v:+.2f}" for v in zsd)})')
-    print('SELFTEST (hierarchical)', 'PASSED' if ok else 'FAILED')
-    return ok
 
 
 def mstep_build(T, rows, orig, sigma_s, width):
@@ -6893,12 +6359,10 @@ def main():
     ap.add_argument('--prior', default='spikeslab',
                     help="default spikeslab (spike-and-slab per magnitude bin: each rupture off, rate 0, or on, log-uniform from the "
                          "slab floor 1e-10 up to a soft top at the bin's target rate R_j, sd = the bin's own uncertainty; the "
-                         "fraction on in each bin estimated under a Beta(1, 1) prior; --slab sqrt: a slab uniform in sqrt(rate)); "
-                         "spikeslab:A:TOP:a:b "
-                         "for slab floor 10^A, TOP = soft, hard or a factor F (hard top at F x R_j), and a Beta(a, b) prior; "
-                         "'lognormal' (hierarchical, retired); 'flat'; a prior mean tau (exponential prior) or a .npy of tau_i. "
-                         "The single log-box, the per-bin boxes (binbox, binbox-floor, binbox-theta), the halfway and the linear "
-                         "priors were removed on November 23rd, 2026")
+                         "fraction on in each bin estimated under a Beta(1, 1) prior); spikeslab:A:TOP:a:b "
+                         "for slab floor 10^A, TOP = soft, hard or a factor F (hard top at F x R_j), and a Beta(a, b) prior. "
+                         "The single log-box, the per-bin boxes, the halfway and the linear priors were removed on November "
+                         "23rd, 2026; the lognormal (hierarchical), flat and exponential priors in stage 2 of the option removals")
     ap.add_argument('--down-the-middle', nargs='?', const='equal', default=None, choices=['equal', 'zero-model'],
                     help="add the balance term (the notebook's DOWN_THE_MIDDLE): each data type's relative shortfall s = (sum of "
                          "predictions - sum of targets) / sum of targets (slip-rate sections, magnitude bins, paleo rows; in units "
@@ -6907,11 +6371,9 @@ def main():
                          "own A, its zero-model misfit, so s = -1 or +1 costs a type what the zero model costs it in chi2 "
                          "(cru_common.balance_rows); as extra rows of G and d, so for any prior. "
                          "The recorded chi2 and predictions stay on the data rows; the term is recorded on its own")
-    ap.add_argument('--bins-block', default='MFD', help='lognormal prior: row block whose rows define the bins')
+    ap.add_argument('--bins-block', default='MFD', help='the magnitude-bin row block (the spike-and-slab bins, the MFD misfit)')
     ap.add_argument('--hyper-every', type=int, default=None,
-                    help='spike-and-slab and lognormal priors: update the hyperparameters (the fractions on; the centres and '
-                         'spread) every this many sweeps (default: every sweep for spike-and-slab, every --thin sweeps for '
-                         'lognormal)')
+                    help='spike-and-slab: draw the fractions on every this many sweeps (default: every sweep)')
     ap.add_argument('--paleo-misfit', default='gaussian', choices=['gaussian', 'years', 'gaussian+years'],
                     help='the paleo rows\' misfit (the notebook\'s PALEO_MISFIT): \'gaussian\' (default), the inputs\' '
                          'Gaussian in rate; \'years\': -2 ln of each site\'s recurrence-interval PDF in years, a curve '
@@ -7087,8 +6549,7 @@ def main():
     # log-uniform, no hierarchical prior, transfer moves, all-rows positivity (--all-positive, per group, remains) or MFD
     # step term, the bins from 6.8 in steps of 0.1, the C kernel, histograms 0.01 wide (the monotonic MFD's rise cap went
     # with its rule's change to the whole MFD, 2026-11-30)
-    a.prelim, a.slab, a.s_range, a.mu_prior, a.s_fixed, a.pnc_pilot, a.pnc_scale = None, 'log', '0.05,5', '-6,10', None, None, 1.0
-    a.transfers, a.positive, a.mfd_step_sd = None, False, None
+    a.prelim = None
     a.lowest_bin, a.bin_width, a.backend, a.hist_width = 6.8, 0.1, 'c', 0.01
     if a.selftest is None and not str(a.prior).startswith('spikeslab'):
         raise SystemExit(f'--prior {a.prior}: only spike-and-slab remains (spikeslab or spikeslab:A:TOP:a:b); the other priors '
@@ -7112,12 +6573,9 @@ def main():
         ok &= selftest_sum_pdf()
         sys.exit(0 if ok else 1)
     if a.selftest:
-        ok = selftest()
-        ok &= selftest_hier()
-        ok &= selftest_zlo()
+        ok = selftest_zlo()
         ok &= selftest_edges()
         ok &= selftest_spikeslab()
-        ok &= selftest_spikeslab(gam=0.5)
         ok &= selftest_balance()
         ok &= selftest_band()
         ok &= selftest_paleo()
@@ -7166,8 +6624,7 @@ def main():
     if GL is not None:
         if a.backend != 'c':
             raise SystemExit('--group-weights learned is implemented in the C kernel only (--backend c)')
-        for bad_, why_ in ((a.down_the_middle, '--down-the-middle'), (a.transfers, '--transfers'),
-                           (a.mfd_step_sd is not None, '--mfd-step-sd'),
+        for bad_, why_ in ((a.down_the_middle, '--down-the-middle'),
                            (a.slip_sum and a.slip_misfit != 'exact', '--slip-sum without --slip-misfit exact (folded rows)')):
             if bad_:
                 raise SystemExit(f'--group-weights {a.group_weights} is not implemented with {why_}')
@@ -7214,7 +6671,7 @@ def main():
     msum = None                                    # --mfd-summary: two Gaussian rows in the balance term's place
     if a.mfd_summary:
         for bad_, why_ in ((a.down_the_middle, '--down-the-middle'), (a.mfd_gr_tau is not None, '--mfd-gr-tau'),
-                           (a.mfd_step_sd is not None, '--mfd-step-sd'), (a.mfd_misfit != 'pdf', f'--mfd-misfit {a.mfd_misfit}')):
+                           (a.mfd_misfit != 'pdf', f'--mfd-misfit {a.mfd_misfit}')):
             if bad_:
                 raise SystemExit(f'--mfd-summary does not go with {why_} (it needs --mfd-misfit pdf, MFD_GR\'s problem)')
         from cru_common import mfd_summary
@@ -7332,33 +6789,12 @@ def main():
         print(f'plate rate: in every draw, each strip\'s share of the plate rate {plate["what"]}; '
               + describe_plate(pinfo) + f', through {A_p.getnnz(1).min():,}-{A_p.getnnz(1).max():,} ruptures per strip; '
               'the slip-rate rows checked against the rupture set (the same subsections, in proportion to average slip)')
-    logbox, beta, lognormal, scale, zlo_vec, bins, ku_vec, hi_u = None, None, None, None, None, None, None, 1.0
+    logbox, beta, scale, zlo_vec, bins, ku_vec, hi_u = None, None, None, None, None, None, 1.0
     spike_mode = False
-    if a.slab != 'log' and not a.prior.startswith('spikeslab'):
-        raise SystemExit('--slab applies to --prior spikeslab only')
-    if a.prior == 'lognormal':
-        Gr = P['G'].tocsr()
-        rows = np.flatnonzero(P['block'] == P['block_names'].index(a.bins_block)) if a.bins_block in P['block_names'] else []
-        bins = np.full(n, len(rows), np.int64)
-        for k, j in enumerate(rows):
-            bins[Gr.indices[Gr.indptr[j]:Gr.indptr[j + 1]]] = k
-        bins = np.unique(bins, return_inverse=True)[1]
-        lognormal = dict(bins=bins, s_range=tuple(float(v) for v in a.s_range.split(',')),
-                         mu_prior=tuple(float(v) for v in a.mu_prior.split(',')), s_fixed=a.s_fixed)
-        print(f'hierarchical lognormal prior: {bins.max() + 1} bins from block {a.bins_block!r}, s uniform on {a.s_range} decades')
-        if a.pnc_pilot:
-            pz = np.load(a.pnc_pilot)
-            s_p = float(pz['hyper_s'].mean()) if 'hyper_s' in pz else 1.5
-            strong = pz['post_q95'] * column_norms(P['G']) * (s_p * LN10) / P['sigma'] >= a.pnc_scale
-            lognormal['strong'] = strong
-            print(f'partial non-centring: {int(strong.sum())} data-pinned rates (from {a.pnc_pilot}, spread {s_p:.2f} decades) '
-                  f'stay put when the hyperparameters move')
-        beta = np.zeros(n)
-    elif a.prior.split(':')[0] in ('binbox', 'binbox-floor', 'binbox-theta', 'halfway', 'linear', 'logbox', 'logbox-centre',
+    if a.prior.split(':')[0] in ('binbox', 'binbox-floor', 'binbox-theta', 'halfway', 'linear', 'logbox', 'logbox-centre',
                                    'logbox-mean'):
         raise SystemExit(f'--prior {a.prior}: removed on November 23rd, 2026, with the single log-box, the per-bin boxes, the '
-                         'halfway and the linear priors; spike-and-slab (the default), flat, exponential and the retired '
-                         'lognormal remain')
+                         'halfway and the linear priors; only spike-and-slab remains')
     elif a.prior.startswith('spikeslab'):
         # spike-and-slab: each rupture off (rate 0) or on, its rate sampled as u = m / (F R_j) below 1, log-uniform from
         # the slab floor 10^A up to the bin's top, and a per-bin fraction on, estimated
@@ -7369,8 +6805,6 @@ def main():
         soft_top, F = (top == 'soft'), (1.0 if top in ('soft', 'hard') else float(top))
         Rb, rows = bin_targets(P, a.bins_block)
         bins = rupture_bins(P, rows, a.bins_block)
-        if a.transfers:
-            raise SystemExit('transfer moves are not implemented for spike-and-slab')
         scale = Rb[bins] * F
         nb = np.bincount(bins)
         edge = "soft lower edge, sd %g decades" % se if se > 0 else "hard lower edge"
@@ -7394,7 +6828,7 @@ def main():
             raise SystemExit(f'the floor 1e{W:g} is not below every bin target (smallest {Rb.min():.2e})')
         zlo_vec = np.ascontiguousarray(-Wj[bins] * LN10)
         logbox = (-float(Wj.max()), 0.0, se)
-        slab = 'rate uniform in sqrt(rate)' if a.slab == 'sqrt' else 'log-uniform rate'
+        slab = 'log-uniform rate'
         print(f'prior: spike-and-slab per magnitude bin: each rupture is off (rate 0) or on, with a {slab} from '
               f'the slab floor 1e{W:g} up to R_j ({Wj.min():.2f} to {Wj.max():.2f} decades; {edge}); the fraction on in '
               f'each bin ~ Beta({ss_a:g}, {ss_b:g}), ' + ('integrated out (--fractions-on collapsed; drawn given the counts '
@@ -7435,8 +6869,8 @@ def main():
         G_fit, d_fit = sp_csc(sp.diags(rs_) @ sp.csr_matrix(G_fit)), d_fit * rs_
     mf_rows = mf_s = None                          # --mfd-misfit log10: the bins' rows, scaled out of the Gaussian (or halved)
     if a.mfd_misfit != 'gaussian':
-        if not spike_mode or a.transfers:
-            raise SystemExit('--mfd-misfit log10 needs spike-and-slab, without --transfers')
+        if not spike_mode:
+            raise SystemExit('--mfd-misfit log10 needs spike-and-slab')
         if a.bins_block not in P['block_names']:
             raise SystemExit(f'--mfd-misfit log10: no row block named {a.bins_block!r} (--bins-block)')
         mf_rows = np.flatnonzero(np.asarray(P['block']) == list(P['block_names']).index(a.bins_block))
@@ -7455,8 +6889,8 @@ def main():
         G_fit, d_fit = sp_csc(sp.diags(rs_) @ sp.csr_matrix(G_fit)), d_fit * rs_
     sm_rows = None                                 # --slip-misfit split+log10, log10: the slip rows' Gaussian halved (scaled by
     if a.slip_misfit not in ('split', 'exact'):    # 1/sqrt 2), or scaled out of it
-        if not spike_mode or a.transfers:
-            raise SystemExit(f'--slip-misfit {a.slip_misfit} needs spike-and-slab, without --transfers')
+        if not spike_mode:
+            raise SystemExit(f'--slip-misfit {a.slip_misfit} needs spike-and-slab')
         if a.slip_block not in P['block_names']:
             raise SystemExit(f'--slip-misfit {a.slip_misfit}: no row block named {a.slip_block!r} (--slip-block)')
         sm_rows = np.flatnonzero(np.asarray(P['block']) == list(P['block_names']).index(a.slip_block))
@@ -7482,12 +6916,10 @@ def main():
             raise SystemExit(f'swap moves: --swap-cos {a.swap_cos:g} (--swap-cos-cross {a.swap_cos_cross:g}) is below the '
                              f'cosine cleaning searched down to, {lo_dup:g}: clean again with preliminaries.py --dup-cos')
         sel = pr['dup_cos'] > a.swap_cos
-        if lognormal is not None:                  # swaps must leave the prior unchanged: same bin only
-            sel &= lognormal['bins'][pr['dup_i']] == lognormal['bins'][pr['dup_j']]
         n_cross = 0
         if zlo_vec is not None or ku_vec is not None:   # per-bin depths or tops: boxes differ
             same_ = bins[pr['dup_i']] == bins[pr['dup_j']]                     # between bins
-            if a.swap_cos_cross > 0 and spike_mode and lognormal is None:   # --swap-cos-cross: across bins too, with the
+            if a.swap_cos_cross > 0 and spike_mode:   # --swap-cos-cross: across bins too, with the
                 xs_ = ~same_ & (pr['dup_cos'] > a.swap_cos_cross)            # prior's ratio in the acceptance (swap_run)
                 n_cross = int(xs_.sum())
                 sel = (sel & same_) | xs_
@@ -7537,14 +6969,11 @@ def main():
                  f'acceptance)' if n_cross else '') + ', one pass per recorded draw'
               + (f', each pair proposed in a pass with probability {a.swap_fraction:g} (--swap-fraction)'
                  if a.swap_fraction < 1 else ''))
-    dirs = dict(np.load(a.transfers)) if a.transfers else None
-    if dirs is not None:
-        print(f'transfer moves: {len(dirs["uu"])} directions from {a.transfers}, one pass per recorded draw')
     if scale is None:
-        T = Target(G_fit, d_fit, P['sigma'], P['lo'], P['hi'], beta, logbox, pairs, dirs, lognormal)
+        T = Target(G_fit, d_fit, P['sigma'], P['lo'], P['hi'], beta, logbox, pairs)
     else:                                          # u = m / scale: columns scaled, box [1e-W, 1], u <= 1 is the hard top
         import scipy.sparse as _sp
-        T = Target(sp_csc(G_fit @ _sp.diags(scale)), d_fit, P['sigma'], 0.0, hi_u, beta, logbox, pairs, dirs, lognormal)
+        T = Target(sp_csc(G_fit @ _sp.diags(scale)), d_fit, P['sigma'], 0.0, hi_u, beta, logbox, pairs)
         T.scale = scale
         T.zlo_vec = zlo_vec
         T.ku_vec = ku_vec
@@ -7564,7 +6993,6 @@ def main():
                       'so that the prior\'s own slip-rate profile has the targets\' shape; each bin\'s fraction on drawn by '
                       'an exact Metropolis step')
             T.off_bounds = not a.no_off_bounds
-            T.gam = 0.5 if a.slab == 'sqrt' else 0.0
     T.swap_frac = float(a.swap_fraction)
     if GW is not None:                             # DATATYPES_EQUAL: recorded on the run, the summed slip rates' weight with it
         T.group_weights, T.temper_slip_sum = GW, gw('slip')
@@ -7595,9 +7023,9 @@ def main():
         T.balance = dict(A=A_bal, names=[t['name'] for t in info_bal])
     T.msum = None if msum is None else dict(msum, frows=np.arange(T.n_data, T.n_data + 2))
     if P.get('split_lo2') is not None or GW is not None:   # --cfm-sliprates (and DATATYPES_EQUAL): each row's Gaussian weights
-        if not spike_mode or a.transfers:
+        if not spike_mode:
             raise SystemExit('the problem\'s slip rates are split normals (preliminaries.py --cfm-sliprates): the sampler '
-                             'handles them under spike-and-slab, without --transfers')
+                             'handles them under spike-and-slab')
         L2_, H2_ = np.ones(T.N), np.ones(T.N)
         nd_ = P['G'].shape[0]
         if P.get('split_lo2') is not None:
@@ -7672,15 +7100,11 @@ def main():
     grp = any(v is not None for v in (a.slip_band, a.paleo_band))
     pos_g = np.zeros(0, np.int64)                  # with per-group limits: the rows with positivity
     if a.all_positive:                             # every data group above zero
-        if a.positive:
-            raise SystemExit('--all-positive is per group: not with --positive')
         a.slip_band = a.slip_band or 'positive'
         a.paleo_band = a.paleo_band or 'positive'
-    if (mf_rows is not None or a.paleo_misfit != 'gaussian' or a.all_positive) and not a.positive:
+    if mf_rows is not None or a.paleo_misfit != 'gaussian' or a.all_positive:
         grp = True                                 # --mfd-misfit, --paleo-misfit, --all-positive: positivity through the per-group limits
     if grp:
-        if dirs is not None or lognormal is not None:
-            raise SystemExit('the per-group limits are not implemented for transfer moves or the hierarchical prior')
         sb_ = list(P['block_names'])
         dpos = np.asarray(P['d'])[:P['G'].shape[0]] > 0
         blk = np.asarray(P['block'])
@@ -7705,16 +7129,6 @@ def main():
         print(f'slip-rate rows ({len(g_slip)}): {desc_(sl_b)}; paleo rows ({len(g_pal)}): {desc_(pa_b)}; the MFD bins: '
               + (f'each above zero' if len(g_mfd) else 'no limit')
               + ('; a start outside the limits is moved inside first' if len(pos_g) else ''))
-    if a.positive:                                 # positivity: every data row with a positive target above zero
-        if dirs is not None or lognormal is not None:
-            raise SystemExit('--positive is not implemented for transfer moves or the hierarchical prior')
-        try:
-            T.set_positive(np.flatnonzero(P['d'] > 0))
-        except ValueError as e:
-            raise SystemExit(f'--positive: {e}')
-        print(f'positivity: the predictions of {len(T.band["rows"])} of the {T.n_data} data rows (those with a positive '
-              'target) kept above zero, at least one rupture on in each; a start that predicts 0 for some gets ruptures '
-              'switched on first')
     if a.init == 'nnls':
         with np.load(fprelim) as pr0:
             if 'm_nnls' not in pr0.files:
@@ -7751,7 +7165,7 @@ def main():
     else:
         X0 = np.load(a.init)['final_X'] if a.init.endswith('.npz') else np.load(a.init)
         X0 = np.tile(X0, (a.chains, 1)) if X0.ndim == 1 else X0[np.arange(a.chains) % X0.shape[0]]
-    if a.positive or len(pos_g):                   # a start predicting 0 for some rows: ruptures switched on in them
+    if len(pos_g):                                 # a start predicting 0 for some rows: ruptures switched on in them
         Us = T.init(X0 if scale is None else X0 / scale)
         n_out = T.band_outside(T.residual(Us))
         if n_out.any():
@@ -7812,7 +7226,7 @@ def main():
                                              else 'its curve\'s density in log rate')
               + f' from its minimum, kept by a Metropolis step; the start\'s curve misfit {f0:.1f} (on chi2\'s scale, weighted {b_p:g})')
     if mf_rows is not None and a.mfd_misfit == 'pdf':   # MFD_GR: the bins' PDFs as curves, appended to the paleo curves' tables
-        if not (grp or a.positive):
+        if not grp:
             raise SystemExit('--mfd-misfit pdf needs each bin kept above zero (the per-group limits, or --positive)')
         from paleo_misfit import curve_tables, site_moments
         if T.lw is None:
@@ -7850,7 +7264,7 @@ def main():
               'scored by -2 ln of its own target PDF in log rate from its minimum (curves from cleaning, tabulated with the paleo '
               f'sites\'), kept by a Metropolis step; the start\'s {f0:.1f} (on chi2\'s scale)')
     elif mf_rows is not None:                      # --mfd-misfit log10: the bins' log misfit, through the soft band's machinery
-        if not (grp or a.positive):
+        if not grp:
             raise SystemExit(f'--mfd-misfit {a.mfd_misfit} needs each bin kept above zero (the per-group limits, or --positive)')
         if T.lw is None:
             T.lw = dict(W=np.zeros(T.N), LD=np.zeros(T.N), DY=np.ascontiguousarray(T.d, np.float64),
@@ -7871,8 +7285,6 @@ def main():
               + f'scored by (log10(total / R_j) / s_j)^2 with s_j = log10(1 + sigma_j / R_j) ({mf_s.min():.3f}-{mf_s.max():.3f} decades), '
               f'kept by a Metropolis step; the start\'s {f0:.1f} (on chi2\'s scale, weighted {b_m:g})')
     if mono is not None and mono['pairs']:         # the MFD's monotonicity: constraint rows kept at or above 0
-        if dirs is not None or lognormal is not None:
-            raise SystemExit('--mfd-monotonic is not implemented for transfer moves or the hierarchical prior')
         T.add_limits(mono['rows'], 0.0, np.inf, mono['eps'] * 1e-15, 'the MFD\'s monotonicity')
         X0 = np.array(X0, np.float64)
         from cru_common import mfd_monotonic_repair
@@ -7893,8 +7305,6 @@ def main():
             raise SystemExit(f'MFD monotonic: the start leaves {left.max()} rows outside {T.band["what"]}; the constraints '
                              'together may need a start made for them')
     if plate is not None:                          # the plate rate: each strip's share kept within [lo, hi]
-        if dirs is not None or lognormal is not None:
-            raise SystemExit('--plate-rate is not implemented for transfer moves or the hierarchical prior')
         eps_p, lo_p, hi_p = plate['eps'], (-np.inf if plate['lo'] is None else plate['lo']), plate['hi']
         T.add_limits(plate['rows'], eps_p * lo_p, eps_p * hi_p, eps_p * 1e-9,
                      f'the plate rate ({plate["what"]} of it in each strip)')
@@ -7920,12 +7330,8 @@ def main():
         if left.any():
             raise SystemExit(f'plate rate: the start leaves {left.max()} rows outside {T.band["what"]}')
     if a.mfd_gr_tau is not None:                   # MFD_GR_TAU: the bins scored jointly about each draw's G-R curve
-        if a.mfd_step_sd is not None:
-            raise SystemExit('--mfd-gr-tau replaces --mfd-step-sd: give one')
         if mf_rows is None or a.mfd_misfit != 'pdf':
             raise SystemExit('--mfd-gr-tau needs --mfd-misfit pdf (MFD_GR: a problem cleaned with preliminaries.py --mfd-gr)')
-        if dirs is not None or lognormal is not None:
-            raise SystemExit('--mfd-gr-tau is not implemented for transfer moves or the hierarchical prior')
         if a.backend != 'c':
             raise SystemExit('--mfd-gr-tau is implemented in the C kernel only (--backend c)')
         if not a.mfd_gr_tau > 0:
@@ -7959,30 +7365,6 @@ def main():
         MF_ = T.lw['MF']
         MF_['summary'] = True                      # the misfit's mean 2 and variance 4 over the bins' entries (fit check,
         MF_['E'], MF_['V'] = np.full(len(mf_rows), 2.0 / len(mf_rows)), np.full(len(mf_rows), 4.0 / len(mf_rows))   # vc_spec)
-    if a.mfd_step_sd is not None:                  # the MFD's steps held to the target's: a soft term, recorded apart
-        if dirs is not None or lognormal is not None:
-            raise SystemExit('--mfd-step-sd is not implemented for transfer moves or the hierarchical prior')
-        if a.backend != 'c':
-            raise SystemExit('--mfd-step-sd is implemented in the C kernel only (--backend c)')
-        if not a.mfd_step_sd > 0:
-            raise SystemExit(f'--mfd-step-sd {a.mfd_step_sd:g}: give a tolerance above 0 (in b-value units)')
-        from cru_common import magnitude_bins
-        rows_ms, R_ms, orig_ms, _ = magnitude_bins(P, a.bins_block, a.lowest_bin, a.bin_width)
-        T.mstep = mstep_build(T, rows_ms, orig_ms, a.mfd_step_sd, a.bin_width)
-        if GW is not None:                         # DATATYPES_EQUAL: the steps' term with the bins' weight (recorded without)
-            T.mstep['A'], T.mstep['c'] = np.ascontiguousarray(T.mstep['A'] * gw('mfd')), np.ascontiguousarray(T.mstep['c'] * gw('mfd'))
-        Us = T.init(X0 if scale is None else X0 / scale)
-        s0 = mstep_value(T.mstep, T.residual(Us))
-        if not np.isfinite(s0).all():
-            raise SystemExit('--mfd-step-sd: the start leaves a magnitude bin at 0; every bin must hold a rupture that is on')
-        ms_ = T.mstep
-        print(f'MFD steps: each of the {len(ms_["pairs"])} pairs of neighbouring bins\' step in log10 total, less the target\'s '
-              f'own step there, held to the draw\'s common tilt within {a.mfd_step_sd:g} in b ({ms_["tau"] / LN10:.4f} decades a '
-              f'step, a ratio off by about {100 * (10 ** (ms_["tau"] / LN10) - 1):.1f}%), a soft term recorded apart from chi2 '
-              f'(near {len(ms_["pairs"]) - 1} if the steps scatter so); the target rates\' own steps '
-              + ', '.join(f'{np.log10(R_ms[b_] / R_ms[a_]):+.3f}' for a_, b_ in ms_['pairs'])
-              + f' decades; the start\'s {s0[0]:.1f}'
-              + ('' if np.allclose(s0, s0[0]) else f' (chain 1; {s0.min():.1f}-{s0.max():.1f} over the chains)'))
     if a.split_merge:                              # --split-merge: the triples, from the rupture set
         if a.split_merge < 0 or not a.split_merge_scale > 0:
             raise SystemExit(f'--split-merge {a.split_merge} --split-merge-scale {a.split_merge_scale:g}: give a number of '
@@ -8109,16 +7491,14 @@ def main():
             stream[key] = (Gr[np.flatnonzero(P['block'] == list(P['block_names']).index(blk))] > 0).astype(np.float64).tocsr()
     hyper_every = a.hyper_every if a.hyper_every is not None else (1 if spike_mode else None)   # fractions on: every sweep
     tr = sample(T, X0, a.sweeps, a.burn, a.thin, a.backend, a.threads, a.seed, mon, a.out, not a.no_samples,
-                swaps=pairs is not None, transfers=dirs is not None, hyper_every=hyper_every, stream=stream,
+                swaps=pairs is not None, hyper_every=hyper_every, stream=stream,
                 keep_draws=a.keep_draws, split_merge=bool(a.split_merge))
     smt_ = tr['split_merge'].sum(0) if 'split_merge' in tr else None
     print(f'done in {tr["seconds"]:.0f}s -> {a.out}.npz, {a.out}_stream.npz' + ('' if a.no_samples else f', {a.out}_samples.npy')
           + (f', {a.out}_kept.npz (and _kept_index.npy)' if a.keep_draws else '')
           + (f'; swap acceptance {tr["swap_rate"].mean():.3f}' if pairs is not None else '')
           + (f'; split/merge: {smt_[1]:,} of {smt_[0]:,} splits and {smt_[3]:,} of {smt_[2]:,} merges tried accepted, '
-             f'of {a.split_merge * a.sweeps * a.chains:,} proposals' if smt_ is not None else '')
-          + (f'; transfer moves {tr["transfer_stats"][:, 0].sum()}, of which involving a rate > 1e-6: '
-             f'{tr["transfer_stats"][:, 1].sum()}' if dirs is not None else ''))
+             f'of {a.split_merge * a.sweeps * a.chains:,} proposals' if smt_ is not None else ''))
     report(tr, a.burn, a.thin)
 
 
