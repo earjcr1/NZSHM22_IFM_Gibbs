@@ -52,18 +52,23 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 MARKER = 'junction_cuts.json'
+MARKERS = (MARKER, 'turn_pieces.json')                   # turn_pieces.py's sets (2026-12-01) are read the same way
 REWRITTEN = ('indices.csv', 'properties.csv', 'average_slips.csv')
 MOMENT_C, SHEAR = 9.05, 3.0e10                           # the rupture set's own slips (cru_common.MOMENT_C_NZSHM22)
 
 
 def marker(rupture_dir):
-    """The junction cuts' record (junction_cuts.json) of a rupture set made by this script, or None."""
-    f = os.path.join(str(rupture_dir), MARKER) if rupture_dir else ''
-    return json.load(open(f)) if f and os.path.isfile(f) else None
+    """The record of a rupture set made by this script (junction_cuts.json) or by turn_pieces.py (turn_pieces.json, its
+    'kind' 'turn_pieces'): original ruptures first, pieces added after them; None for any other rupture set."""
+    for name in MARKERS:
+        f = os.path.join(str(rupture_dir), name) if rupture_dir else ''
+        if f and os.path.isfile(f):
+            return json.load(open(f))
+    return None
 
 
 def base_count(rupture_dir):
-    """The number of original ruptures in a rupture set made by this script (the first ones), else None."""
+    """The number of original ruptures in a rupture set made by this script or turn_pieces.py (the first ones), else None."""
     m = marker(rupture_dir)
     return int(m['base_ruptures']) if m else None
 
@@ -133,14 +138,11 @@ def p_equal_fn(grid):
     return pe
 
 
-def cut(rupture_dir, out, alpha=0.05, mmin=6.8, cfm_csv=None, timeframe=None, say=print):
-    """Write the augmented rupture set to out (see the module's description); returns its record."""
+def set_geometry(rupture_dir):
+    """A rupture set's subsections and ruptures as the cuts need them, checked: the subsections' areas reproduce
+    properties.csv's, and its magnitudes are a line in log10(area) (else ValueError). Returns a dict (feats, ns, pid,
+    pname, ptr, idx, n, head, props, L, Akm, rake, col, a, b: the line M = a log10(A km2) + b)."""
     from make_solution import read_rupture_set
-    t0 = time.time()
-    if not 0.0 < alpha < 1.0:
-        raise ValueError(f'alpha {alpha!r}: give a probability between 0 and 1')
-    if marker(rupture_dir):
-        raise ValueError(f'{rupture_dir} is already a junction-cut rupture set: cut the original')
     feats = json.load(open(os.path.join(rupture_dir, 'fault_sections.geojson')))['features']
     ns = len(feats)
     pid = np.array([int(f['properties']['ParentID']) for f in feats])
@@ -160,6 +162,55 @@ def cut(rupture_dir, out, alpha=0.05, mmin=6.8, cfm_csv=None, timeframe=None, sa
     a_, b_ = np.polyfit(x, props[:, cM], 1)              # the set's own area-magnitude line
     if np.max(np.abs(props[:, cM] - (a_ * x + b_))) > 1e-9:
         raise ValueError(f'{rupture_dir}: its magnitudes are not a line in log10(area): another scaling')
+    return dict(feats=feats, ns=ns, pid=pid, pname=pname, ptr=ptr, idx=idx, n=n, head=head, props=props, L=L, Akm=Akm,
+                rake=rake, col=col, a=a_, b=b_)
+
+
+def write_augmented(rupture_dir, out, new, G_):
+    """Write the rupture set at rupture_dir to out with the ruptures new (each an array of subsection indices, in order)
+    added after the original ones: indices.csv, properties.csv and average_slips.csv extended by NZSHM22's own formulas
+    (see the module's description), every other file copied but the markers. Returns the new ruptures' magnitudes."""
+    n, head, L, Akm, rake, a_, b_ = (G_[k] for k in ('n', 'head', 'L', 'Akm', 'rake', 'a', 'b'))
+    os.makedirs(out, exist_ok=True)
+    for f in os.listdir(rupture_dir):
+        src = os.path.join(rupture_dir, f)
+        if os.path.isfile(src) and f not in REWRITTEN and f not in MARKERS:
+            shutil.copy2(src, os.path.join(out, f))
+    rk = np.radians(rake)
+    with open(os.path.join(rupture_dir, 'indices.csv')) as fi, open(os.path.join(out, 'indices.csv'), 'w') as fo:
+        shutil.copyfileobj(fi, fo)
+        for k, s in enumerate(new):
+            fo.write(f'{n + k},{len(s)},' + ','.join(str(int(i)) for i in s) + '\n')
+    mags = []
+    with open(os.path.join(rupture_dir, 'properties.csv')) as fi, open(os.path.join(out, 'properties.csv'), 'w') as fp, \
+            open(os.path.join(rupture_dir, 'average_slips.csv')) as fs, open(os.path.join(out, 'average_slips.csv'), 'w') as fa:
+        shutil.copyfileobj(fi, fp)
+        shutil.copyfileobj(fs, fa)
+        for k, s in enumerate(new):
+            area_km2 = float(Akm[s].sum())
+            m = a_ * math.log10(area_km2) + b_
+            r_ = math.degrees(math.atan2(float(np.sum(Akm[s] * np.sin(rk[s]))), float(np.sum(Akm[s] * np.cos(rk[s])))))
+            area_m2, length_m = area_km2 * 1e6, float(L[s].sum()) * 1e3
+            row = {h_: '' for h_ in head}
+            row.update({'Rupture Index': str(n + k), 'Magnitude': repr(m), 'Average Rake (degrees)': repr(r_),
+                        'Area (m^2)': repr(area_m2), 'Length (m)': repr(length_m)})
+            fp.write(','.join(row[h_] for h_ in head) + '\n')
+            fa.write(f'{n + k},{repr(10.0 ** (1.5 * m + MOMENT_C) / (SHEAR * area_m2))}\n')
+            mags.append(m)
+    return np.asarray(mags)
+
+
+def cut(rupture_dir, out, alpha=0.05, mmin=6.8, cfm_csv=None, timeframe=None, say=print):
+    """Write the augmented rupture set to out (see the module's description); returns its record."""
+    from make_solution import read_rupture_set
+    t0 = time.time()
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f'alpha {alpha!r}: give a probability between 0 and 1')
+    if marker(rupture_dir):
+        raise ValueError(f'{rupture_dir} is already a junction-cut rupture set: cut the original')
+    G_ = set_geometry(rupture_dir)
+    feats, ns, pid, pname, ptr, idx, n, head, props, L, Akm, rake, col, a_, b_ = (G_[k] for k in (
+        'feats', 'ns', 'pid', 'pname', 'ptr', 'idx', 'n', 'head', 'props', 'L', 'Akm', 'rake', 'col', 'a', 'b'))
     key, grid = densities(rupture_dir, cfm_csv, timeframe)
     pe = p_equal_fn(grid)
     # the junctions: consecutive entries of one rupture on different faults
@@ -215,33 +266,7 @@ def cut(rupture_dir, out, alpha=0.05, mmin=6.8, cfm_csv=None, timeframe=None, sa
                     continue
                 seen.add(h)
                 new.append(idx[lo:hi].copy())
-    # the new ruptures' properties
-    os.makedirs(out, exist_ok=True)
-    for f in os.listdir(rupture_dir):
-        src = os.path.join(rupture_dir, f)
-        if os.path.isfile(src) and f not in REWRITTEN and f != MARKER:
-            shutil.copy2(src, os.path.join(out, f))
-    rk = np.radians(rake)
-    with open(os.path.join(rupture_dir, 'indices.csv')) as fi, open(os.path.join(out, 'indices.csv'), 'w') as fo:
-        shutil.copyfileobj(fi, fo)
-        for k, s in enumerate(new):
-            fo.write(f'{n + k},{len(s)},' + ','.join(str(int(i)) for i in s) + '\n')
-    mags = []
-    with open(os.path.join(rupture_dir, 'properties.csv')) as fi, open(os.path.join(out, 'properties.csv'), 'w') as fp, \
-            open(os.path.join(rupture_dir, 'average_slips.csv')) as fs, open(os.path.join(out, 'average_slips.csv'), 'w') as fa:
-        shutil.copyfileobj(fi, fp)
-        shutil.copyfileobj(fs, fa)
-        for k, s in enumerate(new):
-            area_km2 = float(Akm[s].sum())
-            m = a_ * math.log10(area_km2) + b_
-            r_ = math.degrees(math.atan2(float(np.sum(Akm[s] * np.sin(rk[s]))), float(np.sum(Akm[s] * np.cos(rk[s])))))
-            area_m2, length_m = area_km2 * 1e6, float(L[s].sum()) * 1e3
-            row = {h_: '' for h_ in head}
-            row.update({'Rupture Index': str(n + k), 'Magnitude': repr(m), 'Average Rake (degrees)': repr(r_),
-                        'Area (m^2)': repr(area_m2), 'Length (m)': repr(length_m)})
-            fp.write(','.join(row[h_] for h_ in head) + '\n')
-            fa.write(f'{n + k},{repr(10.0 ** (1.5 * m + MOMENT_C) / (SHEAR * area_m2))}\n')
-            mags.append(m)
+    mags = write_augmented(rupture_dir, out, new, G_)
     mags = np.asarray(mags)
     fl_par = {}
     for (sa, sb), (fa, fb, p) in flagged_sub.items():

@@ -136,7 +136,7 @@ JMAX = 15.0                                              # every jump at most th
                                                          # 15 km, on the listed order too (the user, 2026-11-30)
 
 
-def max_turns(rupture_dir, chunk=4_000_000, jaz=JAZ, jmax=None):
+def max_turns(rupture_dir, chunk=4_000_000, jaz=JAZ, jmax=None, per_pair=False):
     """Each rupture's sharpest turn (degrees; 0 for a rupture of one subsection) and, per rupture, where it happens:
     (subsection a, subsection b).
 
@@ -149,7 +149,10 @@ def max_turns(rupture_dir, chunk=4_000_000, jaz=JAZ, jmax=None):
     end to the entry end: the turns onto and off it count too (None: jumps not tested); a jump longer than jmax km in 3D
     counts as 180 (None, the default: no limit; the listed order's jumps are the builder's own, the user, 2026-11-30).
     Directions in NZTM km.
-    This is the listed order only (test 1); turn_filter tries the others (listed_ok, unit_ok)."""
+    This is the listed order only (test 1); turn_filter tries the others (listed_ok, unit_ok).
+    per_pair (turn_pieces.py, 2026-12-01): every transition instead, dict(pairs: position q of each (q -> q + 1 in
+    indices.csv's flattened list, within one rupture), T: its turn, D3: its jump in 3D (0 within a fault's run), same:
+    whether both subsections are on one fault)."""
     E, pid, ptr, idx, _, _, Q = _geometry(rupture_dir)   # subsection x end x NZTM km; the surfaces
     nr, n = len(ptr) - 1, len(idx)
     rup = np.repeat(np.arange(nr), np.diff(ptr))
@@ -200,6 +203,8 @@ def max_turns(rupture_dir, chunk=4_000_000, jaz=JAZ, jmax=None):
         if jmax is not None:                          # a jump longer than jmax km in 3D: out (180, beyond any limit)
             T_[(~same[s:s + len(k)]) & (d3 > jmax)] = 180.0
         T[s:s + len(k)] = T_
+    if per_pair:
+        return dict(pairs=pairs, T=T, D3=D3, same=same)
     out = np.zeros(nr)
     np.maximum.at(out, rup[pairs], T)
     where = np.full((nr, 2), -1, np.int64)

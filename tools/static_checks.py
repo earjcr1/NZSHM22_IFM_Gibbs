@@ -576,6 +576,15 @@ check(re.findall(r'^TURN_MAX = (\S+)', cells[0][1], re.M) == ['150'] and "'--tur
       "recorded in the problem and the config; part of the cleaned settings compared before reuse; run name _turn<deg>; in the "
       "summary's settings table; run_quick_checks.sh pins it off")
 
+check('\ndef make(' in open(f'{ROOT}/tools/turn_pieces.py').read() and "MARKER = 'turn_pieces.json'" in open(f'{ROOT}/tools/turn_pieces.py').read()
+      and "MARKERS = (MARKER, 'turn_pieces.json')" in src['junction_cuts.py'] and '\ndef write_augmented(' in src['junction_cuts.py']
+      and '\ndef set_geometry(' in src['junction_cuts.py'] and 'per_pair=False' in open(f'{ROOT}/tools/rupture_turns.py').read()
+      and "jc_rec.get('kind') == 'turn_pieces'" in src['preliminaries.py'],
+      'turn_pieces.py (2026-12-01, the user\'s request): a derived rupture set with the pieces of the ruptures TURN_MAX leaves '
+      'out added after the originals (cut at listed-order turns over the limit and jumps over 15 km; every contiguous part, '
+      'M >= 6.8, new ones only, each through the turn filter), written by junction_cuts.write_augmented and marked '
+      'turn_pieces.json, which junction_cuts.marker/base_count read (references padded, minimum magnitudes from the originals) '
+      'and cleaning reports')
 check(not re.search(r'^JUNCTION_CUTS = ', cells[0][1], re.M) and "'JUNCTION_CUTS')" in src['run_config.py'] and not re.search(r'^MMIN = ', cells[0][1], re.M) and "g.get('MMIN', 6.8)" in STEPS
       and "'--min-mag'" in STEPS and 'args.min_mag' in src['preliminaries.py'] and '_mmin' in src['run_config.py'] and "'MMIN'" in open(f'{ROOT}/tools/make_summary_pdf.py').read()
       and '\ndef junction_cuts(' in STEPS and 'junction_cuts()' in STEPS and '_cuts' in src['run_config.py']

@@ -600,7 +600,14 @@ def main():
 
     from junction_cuts import marker as jc_marker      # JUNCTION_CUTS (2026-11-26): a rupture set with cut ruptures added
     jc_rec = jc_marker(args.from_rupture_set) if args.from_rupture_set else None
-    if jc_rec:
+    if jc_rec and jc_rec.get('kind') == 'turn_pieces':   # turn_pieces.py (2026-12-01): the flagged ruptures' pieces added
+        say(f'== turn pieces (turn_pieces.py): {jc_rec["added"]:,} ruptures added after the original {jc_rec["base_ruptures"]:,}, '
+            f'the parts of the {jc_rec["flagged"]:,} ruptures turning over {jc_rec["limit"]:g} degrees cut at their chokepoints '
+            f'(turns over {jc_rec["limit"]:g}, jumps over {jc_rec["jmax"]:g} km; M >= {jc_rec["mmin"]:g}, each through the turn '
+            'filter itself); the sections\' minimum magnitudes from the original ruptures'
+            + ('' if args.turn_max == jc_rec['limit'] else f'; WARNING: TURN_MAX is {args.turn_max}, not the set\'s '
+               f'{jc_rec["limit"]:g}, so the flagged originals are not all removed'))
+    elif jc_rec:
         say(f'== junction cuts (junction_cuts.py): {jc_rec["added"]:,} ruptures added after the original '
             f'{jc_rec["base_ruptures"]:,} (alpha {jc_rec["alpha"]:g}, M >= {jc_rec["mmin"]:g}; {len(jc_rec["flagged"])} of '
             f'{jc_rec["junctions"]} junctions flagged); the sections\' minimum magnitudes from the original ruptures')
@@ -1034,7 +1041,7 @@ def main():
                  moment_constant=args.moment_constant, csep_region=True if args.csep_region else None,
                  trace_jump_max=np.nan if args.trace_jump_max is None else args.trace_jump_max,
                  turn_max=np.nan if args.turn_max is None else args.turn_max,
-                 junction_alpha=jc_rec['alpha'] if jc_rec else None, junction_base=jc_rec['base_ruptures'] if jc_rec else None,
+                 junction_alpha=jc_rec.get('alpha') if jc_rec else None, junction_base=jc_rec['base_ruptures'] if jc_rec else None,
                  mmin=args.min_mag, bins_lowest=bins_lowest)
     say(f'   saved cleaned problem -> {args.out}   ({time.time() - t0:.1f}s)')
     from cru_common import removed_columns, removed_path, save_removed
