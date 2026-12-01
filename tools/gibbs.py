@@ -6450,7 +6450,7 @@ def main():
                          'MFD non-increasing, each 0.1 bin\'s total plus the MFD\'s fixed off-fault and sub-seismogenic '
                          'rates there (saved by cleaning), from the bin below the lowest up; ruptures (MFD_MONO_RUPTURES, '
                          'the rule before 2026-11-30) the model\'s own bins non-increasing where their targets do not rise, '
-                         'a rise capped 0.89 sd above the target difference where they do; both: the two sets. Kept by '
+                         'a rise capped 1 sd above the target difference where they do; both: the two sets. Kept by '
                          'constraint rows, each eps x (rho x lower bin total - upper bin total) with target -eps x the '
                          'allowance, at a residual of 0 or more (eps = 1e-9: at most about 1e-20 on chi2); a start that '
                          'breaks it is scaled down bin by bin first')

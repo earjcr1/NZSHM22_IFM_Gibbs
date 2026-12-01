@@ -931,7 +931,7 @@ def gr_run_draws(folder):
     return (np.concatenate(bs), np.concatenate(ls), tau) if bs else (None, None, None)
 
 
-def mfd_monotonic(P, block='MFD', lowest=6.8, width=0.1, mode='overall', rise_sd=0.89):
+def mfd_monotonic(P, block='MFD', lowest=6.8, width=0.1, mode='overall', rise_sd=1.0):
     """--mfd-monotonic's constraints (gibbs.py, best_fit_as_fitted.py, dispersed_starts.py: all the same ones), in one of
     two forms or both (2026-12-01, the user's MFD_MONO_OVERALL and MFD_MONO_RUPTURES):
       'overall' (MFD_MONO_OVERALL; MFD_MONOTONIC from 2026-11-30): the whole MFD each model implies is kept
@@ -946,8 +946,9 @@ def mfd_monotonic(P, block='MFD', lowest=6.8, width=0.1, mode='overall', rise_sd
       'ruptures' (MFD_MONO_RUPTURES; MFD_MONOTONIC before 2026-11-30): the model's own bins (the rupture MFD) kept
           non-increasing, the fixed parts left out: wherever a bin's target is not above its lower neighbour's, the upper
           bin's total at most the lower's (rho = 1); where the target rises, at most rho times it, rho the ratio at the
-          lower bin's target of the target difference plus rise_sd sd of it (from the two bins' uncertainties; rise_sd < 0:
-          such pairs left free); a bin cleaning removed breaks the pair.
+          lower bin's target of the target difference plus rise_sd sd of it (1 sd since 2026-12-01, the user's choice, for
+          defensibility; 0.89 before; from the two bins' uncertainties; rise_sd < 0: such pairs left free); a bin cleaning
+          removed breaks the pair.
       'both': the two sets together.
     Returns dict(rows, R, orig, lo (as magnitude_bins), members (each bin's ruptures), sig (each bin's uncertainty), mode,
     cons: [(k, k1, allow, m_lo, m_hi, rho)] with k, k1 the lower and upper bins' positions in rows (-1: none), so that
