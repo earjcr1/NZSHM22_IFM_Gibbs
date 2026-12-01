@@ -261,7 +261,8 @@ check(re.findall(r'^MFD_GR = (\S+)', cells[0][1], re.M) == ['True']
       '1 / 3.92/3.40 / 1 + 2(3.92/3.40 - 1), three branches of equal weight, mfd_gr.MAGUNCERT); the prior\'s soft top from each bin\'s 84% point (mfd_pdf_q84); recorded, passed to preliminaries.py --mfd-gr, the bins then --mfd-misfit pdf in gibbs.py and '
       'best_fit_as_fitted.py (the paleo curves\' tables, paleo_misfit.curve_tables), with its exact test (selftest_mfdpdf) '
       'in the full set; block_fit.py scores the bins by their curves')
-check(retired('PLATE_RATE', False) and 'plate_rate' in _cfg_keys
+check(re.findall(r'^PLATE_RATE = (\S+) +#', cells[0][1], re.M) == ['True'] and 'PLATE_RATE=False)' in src['run_config.py']
+      and 'PLATE_RATE=' not in _RETIRED and 'plate_rate' in _cfg_keys
       and "g['PLATE_LIMITS'] = f\"{g['SLIP_RATE_FACTOR']:g}\" if g['PLATE_RATE'] else None" in STEPS
       and any("a += ['--plate-rate', g['PLATE_LIMITS']]" in c for c in [NBALL])
       and "'--plate-rate'" in src['gibbs.py']
@@ -271,7 +272,7 @@ check(retired('PLATE_RATE', False) and 'plate_rate' in _cfg_keys
       and "(['--limits', g['PLATE_LIMITS']] if g['PLATE_RATE'] else [])" in STEPS
       and "'--limits'" in src['plate_rate.py'] and 'sprod = lambda A_:' in src['plate_rate.py'] and 'as_dense(Kd[' not in src['plate_rate.py']
       and '\ndef check_problem(' in src['plate_rate.py'] and '\ndef plate_rows(' in src['plate_rate.py'],
-      'PLATE_RATE off, out of the notebook since 2026-11-27 (run_config.RETIRED; the report plate_rate.py runs in the notebook again since 2026-12-02, the user\'s request, its kept-draw products sparse (about 33 times faster, identical results); out of it 2026-12-01 only; before: True, back on November 10th, 2026, as a hard upper bound at SLIP_RATE_FACTOR on each strip\'s '
+      'notebook PLATE_RATE = True (back in the notebook since 2026-12-02, the user\'s request; off for a notebook without the line, run_config.NOTEBOOK_DEFAULTS; out of the notebook 2026-11-27 to 12-02, run_config.RETIRED, off; the report plate_rate.py runs in the notebook again since 2026-12-02, the user\'s request, its kept-draw products sparse (about 33 times faster, identical results); out of it 2026-12-01 only; before: True, back on November 10th, 2026, as a hard upper bound at SLIP_RATE_FACTOR on each strip\'s '
       'share of the plate rate), recorded and passed to gibbs.py --plate-rate with --rupture-set (rows from plate_rate.py on '
       'the --cross-sections strips) and to plate_rate.py --limits, with its exact test in the band\'s self-test')
 check(retired('CROSS_SECTIONS', "'all'") and 'cross_sections' in _cfg_keys
@@ -602,7 +603,7 @@ check('\ndef make(' in open(f'{ROOT}/tools/turn_pieces.py').read() and "MARKER =
       'M >= 6.8, new ones only, each through the turn filter), written by junction_cuts.write_augmented and marked '
       'turn_pieces.json, which junction_cuts.marker/base_count read (references padded, minimum magnitudes from the originals) '
       'and cleaning reports')
-check(re.search(r'^TURN_PIECES = False +#', cells[0][1], re.M) and 'TURN_PIECES=False)' in src['run_config.py']
+check(re.search(r'^TURN_PIECES = False +#', cells[0][1], re.M) and 'TURN_PIECES=False,' in src['run_config.py']
       and '\ndef turn_pieces():' in STEPS and '    turn_pieces()   ' in STEPS and "turn_pieces=bool(g.get('TURN_PIECES', False))" in STEPS
       and "'_turnpieces' if S.get('TURN_PIECES')" in src['run_config.py'] and "-turnpieces'" in STEPS,
       'TURN_PIECES (2026-12-01, the user\'s switch; notebook default False, NOTEBOOK_DEFAULTS False): with TURN_MAX in degrees '

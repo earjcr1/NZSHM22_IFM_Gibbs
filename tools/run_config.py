@@ -57,10 +57,10 @@ FIXED = ('SLIP_SECTIONS', 'RUPTURE_SET', 'CFM_RATE_LINKS', 'DOWN_THE_MIDDLE',
          'SLIP_BLOCK', 'BIN_BLOCK', 'MFD_UNCERTAINTY', 'DISPERSED_STARTS')
 # Retired from the notebook on 2026-11-27 (the user's request: to see whether the Alpine Fault's edge-versus-centre misfit
 # can be solved without them), their code kept in the scripts: the summed slip rates along cross-sections (SLIP_SUM, its
-# SLIP_SUM_L0 and CROSS_SECTIONS), the plate-rate cap (PLATE_RATE), the monotonic MFD (MFD_MONOTONIC; back in the notebook since 2026-12-01 as MFD_MONO_OVERALL and MFD_MONO_RUPTURES, NOTEBOOK_DEFAULTS) and the tapered slip
+# SLIP_SUM_L0 and CROSS_SECTIONS), the plate-rate cap (PLATE_RATE; back in the notebook since 2026-12-02, NOTEBOOK_DEFAULTS), the monotonic MFD (MFD_MONOTONIC; back in the notebook since 2026-12-01 as MFD_MONO_OVERALL and MFD_MONO_RUPTURES, NOTEBOOK_DEFAULTS) and the tapered slip
 # along ruptures (SLIP_ALONG_RUPTURE; uniform, the inputs'). Off here; an older notebook that still sets one keeps its value,
 # and run_nb.py may set them for tests (e.g. run_nb.py ... PLATE_RATE=True).
-RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE=False,
+RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all',
                MFD_MONOTONIC=False,                    # an older notebook's or run_nb.py's MFD_MONOTONIC=True: MFD_MONO_OVERALL
                SLIP_ALONG_RUPTURE='uniform',
                TRACE_JUMP_MAX=False,                   # out of the notebook and the docs since 2026-11-30 (the user's request):
@@ -81,7 +81,10 @@ RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE
 # and the model's own bins (the rule before), either or both. A notebook without the lines (before 2026-12-01) reads them
 # as these, off; run_nb.py NAME=VALUE replaces the notebook's lines, or sets them for a notebook without them.
 NOTEBOOK_DEFAULTS = dict(MFD_MONO_OVERALL=False, MFD_MONO_RUPTURES=False,
-                         TURN_PIECES=False)   # TURN_PIECES (2026-12-01, the user's switch): with TURN_MAX, the turn pieces added
+                         TURN_PIECES=False,   # TURN_PIECES (2026-12-01, the user's switch): with TURN_MAX, the turn pieces added
+                         PLATE_RATE=False)    # PLATE_RATE (back in the notebook 2026-12-02, the user's request; retired 2026-11-27
+                                              # to 12-02, off): each CROSS_SECTIONS strip's share of the plate rate at most
+                                              # SLIP_RATE_FACTOR, a hard constraint (gibbs.py --plate-rate); off for notebooks without it
 OVERRIDABLE = FIXED + tuple(RETIRED) + tuple(NOTEBOOK_DEFAULTS) + ('MMIN', 'RUN_DIR', 'RUN_PLAN', 'JUNCTION_CUTS')   # MMIN: out of the notebook since 2026-11-26   # JUNCTION_CUTS (set aside 2026-11-26): run_nb.py only    # what run_nb.py may set through _OVERRIDES (RUN_DIR: its own folder;
                                                # SPLIT_MERGE, set here by run_nb.py from 2026-11-25, is a notebook setting since
                                                # 2026-11-26, the user's request); RUN_PLAN: a fixed
@@ -126,7 +129,7 @@ def derived_settings(g):
     fixed['DISPERSED_STARTS'] = DISPERSED_STARTS
     fixed.update({k: ov.get(k, g.get(k, v)) for k, v in RETIRED.items()})   # retired from the notebook (2026-11-27)
     fixed.update({k: ov.get(k, g.get(k, v)) for k, v in NOTEBOOK_DEFAULTS.items()})   # the notebook's, else off (2026-12-01)
-    for k in ('MFD_MONO_OVERALL', 'MFD_MONO_RUPTURES'):
+    for k in ('MFD_MONO_OVERALL', 'MFD_MONO_RUPTURES', 'PLATE_RATE'):
         if not isinstance(fixed[k], bool):
             raise ValueError(f'{k} = {fixed[k]!r}: use True or False')
     mm_ = fixed['MFD_MONOTONIC']                       # True (an older notebook's) or, once derived, the mode itself
