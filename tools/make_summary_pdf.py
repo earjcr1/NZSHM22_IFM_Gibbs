@@ -158,6 +158,7 @@ def main():
     gwts = cfg.get('datatypes_equal') in (True, 'fixed')   # DATATYPES_EQUAL (2026-11-18) / REWEIGHT 'fixed': equal counts
     gwl = cfg.get('datatypes_equal') in ('learned', 'learned-equal', 'even', 'even-mad')   # REWEIGHT (2026-11-26/27): weights set in the run
     rwmode = cfg.get('datatypes_equal')                # REWEIGHT's mode (recorded under its old key)
+    gwe = rwmode == 'equal-weight'                     # REWEIGHT 'equal-weight' (2026-12-02): equal total relative precision
     rwname = cfg.get('reweight')                       # and its name since 2026-11-30 (None for a run from before it)
     mtau_unit = cfg.get('mfd_gr_tau_per') == 'unit'    # MFD_GR_TAU per sqrt(unit M) (2026-11-26); per step before
     mtau_step = (mtau * math.sqrt(0.1) if mtau_unit else mtau) if mtau else None   # a 0.1 step's tolerance, decades
@@ -453,6 +454,9 @@ def main():
     gwv = ({g_: (float(n_), float(w_)) for g_, n_, w_ in re.findall(r'(slip|mfd|paleo) ([\d.]+) measurements x ([\d.]+)', gw_.group(0))}
            if gw_ else {})
     gw_each = grab(gw_.group(0), r'= ([\d.]+) each', 'group weights', float) if gw_ else None
+    ge_ = re.search(r'group weights \(--group-weights equal-weight.*', log0) if gwe else None
+    gev = ({g_: (float(I_.replace(',', '')), float(E_), float(w_)) for g_, I_, E_, w_
+            in re.findall(r'(slip|mfd|paleo) I ([\d,.]+), E ([\d.]+), x ([\d.]+)', ge_.group(0))} if ge_ else {})
     gl_re = r'(slip|mfd|paleo) ([\d.]+) \(5-95% ([\d.]+)-([\d.]+); its uncertainties x ([\d.]+); misfit ([\d.]+) against ([\d.]+) expected\)'
     gwlv = {}                                          # DATATYPES_EQUAL 'learned': each group's weight, per replicate
     for t_ in (logs if gwl else []):
@@ -669,7 +673,10 @@ def main():
          + (', and this run then draws a weight for each data type with the rates, so each is fitted about as its '
             'uncertainties, scaled, say it should be (DATATYPES_EQUAL \u2018learned\u2019, ' f'step {SN["model"]}' ')' if gwl else
             ', and this run then weights the data types to count equally (DATATYPES_EQUAL, ' f'step {SN["model"]}' '), a weighting fixed in '
-            'advance by how many measurements each type has, not tuned to the fit' if gwts else ', with no weights between data types')
+            'advance by how many measurements each type has, not tuned to the fit' if gwts else
+            ', and this run then weights the data types to carry the same total relative precision (REWEIGHT \u2018equal-weight\u2019, '
+            f'step {SN["model"]}' '), a weighting fixed in advance from the likelihood\u2019s own curves, not tuned to the fit' if gwe
+            else ', with no weights between data types')
          + (', and the MFD bins’ uncertainties too come from N and b (MFD_GR)' if mfdgr else
             '; with MFD_GR even the MFD bins’ uncertainties come from N and b rather than a set level') + '. The '
          'annealing’s perturbations, cooling schedule, start and iteration count also shape its solution; a posterior '
@@ -892,7 +899,12 @@ def main():
             + '; \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if gwl else
           [['REWEIGHT', repr(rwname or 'equal-count'), 'each data group\u2019s log likelihood weighted so that the slip rates (with the summed '
             'slip rates), the MFD bins and the paleo rates count equally, each a third of their effective measurements in all '
-            '(gibbs.py --group-weights); \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if gwts else []) + (
+            '(gibbs.py --group-weights); \u03c7\u00b2 as fitted and each group\u2019s misfit are reported unweighted']] if gwts else
+          [['REWEIGHT', repr(rwname or 'equal-weight'), 'each data group\u2019s log likelihood weighted so that the slip rates, the MFD '
+            'bins and the paleo rates carry the same total relative precision (what shifting all of a group\u2019s predictions '
+            'by a relative \u03b5 costs, from the curvature of each row\u2019s misfit as fitted), the total expected misfit kept; '
+            'fixed from the cleaned problem before sampling (gibbs.py --group-weights equal-weight); \u03c7\u00b2 as fitted and '
+            'each group\u2019s misfit are reported unweighted']] if gwe else []) + (
           [['MFD_GR_TAU', f'{mtau:g}', f'the bins scored jointly about each draw\u2019s G-R curve, its b and level drawn under '
             f'MFD_GR\u2019s priors; '
             + (f'their departure from it a random walk in log10 rate of sd {mtau:g} decades per \u221a(unit of magnitude), '
@@ -1199,9 +1211,9 @@ def main():
              'the same moment (REPORT.md, \u201cThe MFD from N5 and b\u201d). Two settings hold them: DATATYPES_EQUAL, '
              'which weights the bins as a group (in effect narrowing each PDF by about the square root of its weight), and '
              'MFD_GR_TAU, which scores the bins jointly about a drawn G-R curve. '
-             + ('This run uses the first. ' if gwts and not mtau else 'This run uses both. ' if gwts and mtau
+             + ('This run uses the first. ' if (gwts or gwe) and not mtau else 'This run uses both. ' if (gwts or gwe) and mtau
                 else 'This run uses the second. ' if mtau else 'This run uses neither, so read its M7.2\u20137.9 bins with '
-                'that in mind. ') if not mtau or gwts else '')
+                'that in mind. ') if not mtau or gwts or gwe else '')
              + 'The prior\u2019s soft top on each bin is its PDF\u2019s 84% point (a 97.7% top changed nothing beyond noise), '
              'and the MFD figure also scores each model against NZSHM22\u2019s own bins, as the runs without MFD_GR do, '
              'so the two kinds of run can be compared (' f'step {SN["posterior"]}' ').')
@@ -1231,6 +1243,21 @@ def main():
              'allow is held more tightly, not less (a variance-component estimate would weight the other way), so the '
              'posterior is surer of the MFD and the paleo rates than their stated uncertainties alone would make it, and '
              'the slip rates bear the cost (' f'step {SN["fit"]}' '\u2019s table).')
+    if gev:                                            # REWEIGHT 'equal-weight': the precisions, the weights, what they mean
+        nm_ = {'slip': 'the slip rates', 'mfd': 'the MFD bins', 'paleo': 'the paleo sites'}
+        gs_ = [g_ for g_ in ('slip', 'mfd', 'paleo') if g_ in gev]
+        para('<b>Equal weight for the data types</b> (REWEIGHT \u2018equal-weight\u2019). Each type\u2019s log likelihood is '
+             'multiplied by a weight so that the types carry the same total relative precision: shifting all of a type\u2019s '
+             'predictions by a relative \u03b5 costs I \u03b5\u00b2 in \u03c7\u00b2 as fitted, I the sum over its rows of the '
+             'curvature of each row\u2019s misfit about its target (the likelihood\u2019s own curves: the slip rates\u2019 densities, '
+             'the paleo sites\u2019 curves, the bins\u2019 Gaussians or PDFs). For ' + ', '.join(nm_[g_] for g_ in gs_) + ' I is '
+             + ', '.join(f'{gev[g_][0]:,.0f}' for g_ in gs_) + ', and the weights '
+             + ', '.join(f'{gev[g_][2]:.2f}' for g_ in gs_) + ' (proportional to 1/I), scaled so that the total expected misfit '
+             'is kept (each type\u2019s expected misfit as fitted, ' + ', '.join(f'{gev[g_][1]:.1f}' for g_ in gs_) + ', times its '
+             'weight, summed). They are fixed from the cleaned problem before sampling; the summed slip rates take the slip '
+             'rates\u2019 weight, and every misfit reported here is unweighted. It is a design choice, not a correction for misfit: '
+             'a type whose measurements are many or tight is weighted down until its pull on the rates, for a common relative '
+             'shift, is no larger than any other type\u2019s.')
 
     # the targets: the inputs' Gaussians against the distributions this run scores the data by (plot_targets.py)
     if any(f in num for f in ('fig_targets_slip.png', 'fig_targets_paleo.png', 'fig_targets_mfd.png')):
@@ -1701,7 +1728,8 @@ def main():
                    'posterior-mean rate vector is the exact input for mean hazard.')
     if mfdgr:
         pts.append('<b>The MFD under MFD_GR.</b> Its bins are wide and, without MFD_GR_TAU, scored independently, so the '
-                   'MFD\u2019s shape rests on ' + ('the bins\u2019 weight (DATATYPES_EQUAL)' if gwts else 'the other data alone')
+                   'MFD\u2019s shape rests on ' + ('the bins\u2019 weight (DATATYPES_EQUAL)' if gwts else
+                                                    'the bins\u2019 weight (REWEIGHT \u2018equal-weight\u2019)' if gwe else 'the other data alone')
                    + (f'; this run\u2019s M7.2\u20137.9 bins sit at the {ordn(min(p_ for m_, p_ in gr_pct if 7.15 < m_ < 7.95))}'
                       f'\u2013{ordn(max(p_ for m_, p_ in gr_pct if 7.15 < m_ < 7.95))} percentiles of their PDFs'
                       if any(7.15 < m_ < 7.95 for m_, _ in gr_pct) else '') + '.')
@@ -1717,6 +1745,12 @@ def main():
                    for g_ in ('mfd', 'paleo', 'slip') if g_ in gwv and gwv[g_][1] > 1)
                    + ' as tightly as their own uncertainties would, and the slip rates less; their uncertainties in the '
                    'posterior follow from that choice.')
+    if gev:
+        pts.append('<b>Equal weights.</b> REWEIGHT \u2018equal-weight\u2019 holds ' + ' and '.join(
+                   {'mfd': 'the MFD bins', 'paleo': 'the paleo sites', 'slip': 'the slip rates'}[g_] + f' {gev[g_][2]:.1f}\u00d7'
+                   for g_ in ('mfd', 'paleo', 'slip') if g_ in gev and gev[g_][2] > 1)
+                   + ' as tightly as their own uncertainties would, and the slip rates less, so that each type\u2019s total '
+                   'relative precision is the same; their uncertainties in the posterior follow from that choice.')
     pts.append('<b>What the data determine.</b> Sums of rates (fault, subsection and bin rates) and the probability that a '
                'rupture exceeds about 10<super>−5</super> per year are well determined; individual rates below that are '
                'largely set by the prior.')

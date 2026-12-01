@@ -90,14 +90,16 @@ PLAN_KEYS = ('chains', 'sweeps', 'burn', 'thin', 'replicates')
 # REWEIGHT (2026-11-30, the user's names): None (each data type at its stated uncertainties), 'equal-count' (each type's
 # weight from its effective measurements, a third each; gibbs.py --group-weights equal), 'even-RMS' (OpenSHA's even fit on
 # the RMS misfit; --group-weights even), 'even-MAD' (the even fit on the mean absolute deviation per measurement;
-# --group-weights even-mad). An older notebook's values are read as these (REWEIGHT_ALIASES); the run's config keeps the
+# --group-weights even-mad), 'equal-weight' (2026-12-02: each type's weight so that the types carry the same total relative
+# precision, the curvature of their misfits under a relative shift of their predictions, the total expected misfit kept;
+# fixed from the cleaned problem; --group-weights equal-weight). An older notebook's values are read as these (REWEIGHT_ALIASES); the run's config keeps the
 # old key and values (datatypes_equal: False, 'fixed', 'even', 'even-mad', REWEIGHT_CONFIG) for older runs' readers, and
 # the new name under 'reweight'.
-REWEIGHT_CHOICES = (None, 'equal-count', 'even-RMS', 'even-MAD')
+REWEIGHT_CHOICES = (None, 'equal-count', 'equal-weight', 'even-RMS', 'even-MAD')
 REWEIGHT_ALIASES = {False: None, True: 'even-RMS', 'even': 'even-RMS', 'fixed': 'equal-count', 'None': None}
-REWEIGHT_GIBBS = {'equal-count': 'equal', 'even-RMS': 'even', 'even-MAD': 'even-mad'}
-REWEIGHT_CONFIG = {None: False, 'equal-count': 'fixed', 'even-RMS': 'even', 'even-MAD': 'even-mad'}
-REWEIGHT_TAG = {'equal-count': 'equalcount', 'even-RMS': 'even', 'even-MAD': 'evenmad'}   # run names: _rweven as before
+REWEIGHT_GIBBS = {'equal-count': 'equal', 'equal-weight': 'equal-weight', 'even-RMS': 'even', 'even-MAD': 'even-mad'}
+REWEIGHT_CONFIG = {None: False, 'equal-count': 'fixed', 'equal-weight': 'equal-weight', 'even-RMS': 'even', 'even-MAD': 'even-mad'}
+REWEIGHT_TAG = {'equal-count': 'equalcount', 'equal-weight': 'equalweight', 'even-RMS': 'even', 'even-MAD': 'evenmad'}   # run names: _rweven as before
 
 
 def derived_settings(g):

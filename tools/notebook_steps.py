@@ -103,7 +103,8 @@ def setup(g):
     from run_config import REWEIGHT_CHOICES
     _check(g['REWEIGHT'] in REWEIGHT_CHOICES, 'REWEIGHT', g['REWEIGHT'],
            "use None (every data type with its stated uncertainties), 'equal-count' (each type weighted by its effective "
-           "measurements, a third each), 'even-RMS' (OpenSHA's even-fit reweighting on the RMS misfit, in burn-in, then "
+           "measurements, a third each), 'equal-weight' (each type weighted so that the types carry the same total relative "
+           "precision, from the likelihood's curves, the total expected misfit kept), 'even-RMS' (OpenSHA's even-fit reweighting on the RMS misfit, in burn-in, then "
            "frozen) or 'even-MAD' (the same on each type's mean absolute deviation per measurement); 'learned' and "
            "'learned-equal' left the notebook on 2026-11-27 (gibbs.py --group-weights learned, learned-equal)")
     g['PLATE_LIMITS'] = f"{g['SLIP_RATE_FACTOR']:g}" if g['PLATE_RATE'] else None   # as gibbs.py --plate-rate takes it
@@ -517,7 +518,7 @@ def _terms(gibbs=False):
     if g['MFD_MONOTONIC']:                               # 'overall', 'ruptures' or 'both' (run_config, 2026-12-01)
         a += ['--mfd-monotonic', g['MFD_MONOTONIC']]
     if gibbs and g['REWEIGHT']:                          # each data type's log likelihood weighted (the sampler only)
-        a += ['--group-weights', REWEIGHT_GIBBS[g['REWEIGHT']]]   # equal, even, even-mad (run_config)
+        a += ['--group-weights', REWEIGHT_GIBBS[g['REWEIGHT']]]   # equal, equal-weight, even, even-mad (run_config)
     if g['PLATE_RATE']:
         a += ['--plate-rate', g['PLATE_LIMITS']]
     if g['SLIP_SUM']:

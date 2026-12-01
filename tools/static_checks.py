@@ -652,9 +652,12 @@ check("sh('model_audit.py', '.')" in NBALL and all(f'def {m}(' in open(f'{ROOT}/
 
 check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even-RMS'"] and not re.search(r'^(DATATYPES_EQUAL|MFD_GR_TAU) = ', cells[0][1], re.M)
       and "MFD_GR_TAU=" not in _RETIRED and "'MFD_GR_TAU'" not in src['cru_common.py']
-      and "REWEIGHT_CHOICES = (None, 'equal-count', 'even-RMS', 'even-MAD')" in src['run_config.py']
+      and "REWEIGHT_CHOICES = (None, 'equal-count', 'equal-weight', 'even-RMS', 'even-MAD')" in src['run_config.py']
       and "REWEIGHT_ALIASES = {False: None, True: 'even-RMS', 'even': 'even-RMS', 'fixed': 'equal-count', 'None': None}" in src['run_config.py']
-      and "REWEIGHT_GIBBS = {'equal-count': 'equal', 'even-RMS': 'even', 'even-MAD': 'even-mad'}" in src['run_config.py']
+      and "REWEIGHT_GIBBS = {'equal-count': 'equal', 'equal-weight': 'equal-weight', 'even-RMS': 'even', 'even-MAD': 'even-mad'}" in src['run_config.py']
+      and "equal_weight_groups(P, a.slip_misfit, a.mfd_misfit, a.paleo_misfit, a.rupture_set, a.slip_block, a.bins_block)" in src['gibbs.py']
+      and "choices=['equal', 'equal-weight', 'learned', 'learned-equal', 'even', 'even-mad']" in src['gibbs.py']
+      and "GE_ = equal_weight_groups(P_, 'split', 'gaussian', 'years'" in src['gibbs.py']
       and "fixed['REWEIGHT'] = 'equal-count' if rw_ is True else None if rw_ is None or rw_ is False else rw_" in src['run_config.py']   # DATATYPES_EQUAL
       and "_check(g['REWEIGHT'] in REWEIGHT_CHOICES" in STEPS and "a += ['--group-weights', REWEIGHT_GIBBS[g['REWEIGHT']]]" in STEPS
       and "reweight=g['REWEIGHT']" in STEPS and "('REWEIGHT', 'reweight')" in src['cru_common.py']
@@ -663,7 +666,7 @@ check(re.findall(r'^REWEIGHT = (\S+)', cells[0][1], re.M) == ["'even-RMS'"] and 
       and src['gibbs.py'].count('ok &= selftest_mad()') == 1 and "in ('even', 'even-mad')" in src['check_convergence.py']
       and 'static __thread double SPT_W' in src['gibbs.py'] and 'void sp_weight(double w)' in src['gibbs.py']
       and '\ndef vc_build(' in src['gibbs.py'] and '\ndef vc_apply(' in src['gibbs.py'] and '\ndef vc_spec(' in src['gibbs.py']
-      and '\ndef even_update(' in src['gibbs.py'] and "choices=['equal', 'learned', 'learned-equal', 'even', 'even-mad']" in src['gibbs.py']
+      and '\ndef even_update(' in src['gibbs.py'] and "choices=['equal', 'equal-weight', 'learned', 'learned-equal', 'even', 'even-mad']" in src['gibbs.py']
       and src['gibbs.py'].count('ok &= selftest_learned()') == 1 and src['gibbs.py'].count('ok &= selftest_even()') == 1
       and "mode='learned-equal', Es=2.0, Ep=1.0)" in src['gibbs.py']
       and src['gibbs.py'].count('ok &= selftest_learned_log()') == 1 and "vc['LWb'] = np.asarray(T.lw['W'], float).copy()" in src['gibbs.py']

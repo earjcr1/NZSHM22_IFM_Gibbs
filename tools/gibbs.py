@@ -5213,6 +5213,29 @@ def selftest_groupweights(backends=('c', 'numpy'), ws=0.4, wp=3.0):
     print(f'   group_weights: measurements slip {n_["slip"]:g}, MFD {n_["mfd"]:g}, paleo {n_["paleo"]:g}; weights '
           + ', '.join(f'{g} {GW_["w"][g]:.3f}' for g in n_) + f'; each group then counts 3 of 9: {"yes" if ok_w else "NO"}')
     ok &= bool(ok_w)
+    # equal_weight_groups (REWEIGHT 'equal-weight'): the same groups, a lopsided split normal on the slip rows (curvature
+    # (L2 + H2) / 2 d^2 exactly), Gaussian bins (d^2), and one paleo row scored in years by a lognormal curve of sd s in
+    # ln rate (misfit (u - ub)^2 / s^2 - 2 (u - ub), u - ub = ln(1 + eps); its expected misfit exactly 1, a Gaussian's)
+    d_ = np.array([2.0, 2.0, 3.0, 3.0, 1.5, 4.0, 5.0, 2.5, 1.0, 3.0, 2.0])
+    L2_, H2_ = np.ones(11), np.ones(11)
+    L2_[:5], H2_[:5] = 4.0, 0.25
+    P_.update(d=d_, sigma=1.0, split_lo2=L2_, split_hi2=H2_)
+    s_, h_ = 0.4, EQW_H
+    GE_ = equal_weight_groups(P_, 'split', 'gaussian', 'years', paleo_curves={7: ((0.0, np.log(s_), 0.0, 0.0), 1.0, 1.0 / d_[7])})   # best / sd = d
+    mh_ = lambda e_: np.log1p(e_) ** 2 / s_ ** 2 - 2.0 * np.log1p(e_)
+    I_ex = {'slip': float(np.sum((L2_[:5] + H2_[:5]) / 2 * d_[:5] ** 2)), 'mfd': float(np.sum(d_[5:7] ** 2)),
+            'paleo': float(np.sum(d_[8:] ** 2) + (mh_(h_) + mh_(-h_)) / (2 * h_ * h_))}
+    E_ = GE_['E']
+    wI_ = [GE_['w'][g] * GE_['I'][g] for g in GE_['w']]
+    ok_e = (all(abs(GE_['I'][g] - I_ex[g]) < 1e-9 * I_ex[g] for g in I_ex)
+            and np.allclose([E_['slip'], E_['mfd'], E_['paleo']], [3.0, 2.0, 4.0], rtol=1e-5)
+            and abs(sum(GE_['w'][g] * E_[g] for g in E_) - sum(E_.values())) < 1e-9 and np.allclose(wI_, wI_[0])
+            and np.allclose(GE_['row'], np.array([GE_['w'][g] for g in ['slip'] * 5 + ['mfd'] * 2 + ['paleo'] * 4])))
+    print('   equal_weight_groups: precision ' + ', '.join(f'{g} {GE_["I"][g]:.3f} (exact {I_ex[g]:.3f})' for g in I_ex)
+          + ', expected misfits ' + ', '.join(f'{g} {E_[g]:.5f}' for g in E_) + '; weights '
+          + ', '.join(f'{g} {GE_["w"][g]:.3f}' for g in GE_['w']) + f'; each group\'s weighted precision the same, '
+          f'the total expected misfit kept: {"yes" if ok_e else "NO"}')
+    ok &= bool(ok_e)
     print('SELFTEST (group weights)', 'PASSED' if ok else 'FAILED')
     return bool(ok)
 
@@ -5981,6 +6004,111 @@ def group_weights(P, mode, slip_block='S', bins_block='MFD', mfd_n=None):
     return dict(w=w, n={g_: n_ for g_, (_, n_) in grp.items()}, row=row, row_group=row_group)
 
 
+EQW_H = 0.05                                            # REWEIGHT 'equal-weight': the relative shift of the curvature
+
+
+def exact_slip_moments(P, tab_, kappa=None):
+    """--slip-misfit exact: the slip rows' share of the fit check, as main() computes it (each section's misfit, its rows'
+    weights times the fault's density's own mean and variance of -2 ln p - min): (sum E, sum V, sum t^2, sum t^4), t^2
+    the section's weight, a Gaussian's 1 when its rows are divided by sqrt(k). kappa: the tabulated rows' weights
+    (default the tables' own, unweighted by DATATYPES_EQUAL)."""
+    r_ = tab_['rows']
+    kap_u = tab_['kappa'] if kappa is None else kappa
+    sec_ = np.asarray(P['section'])[r_]
+    key_ = np.where(sec_ >= 0, sec_, -1 - r_)
+    kf_ = np.asarray(P['slip_pdf_key'])[r_]
+    _, inv_ = np.unique(key_, return_inverse=True)
+    Sk_ = np.bincount(inv_, kap_u)
+    kf_s = np.zeros(len(Sk_), np.int64)
+    kf_s[inv_] = kf_
+    Ef_, Vf_ = np.asarray(P['slip_pdf_E'], float)[kf_s], np.asarray(P['slip_pdf_V'], float)[kf_s]
+    return float(Sk_ @ Ef_), float(Sk_ ** 2 @ Vf_), float(Sk_.sum()), float(Sk_ @ Sk_)
+
+
+def equal_weight_groups(P, slip_misfit='split', mfd_misfit='gaussian', paleo_misfit='gaussian', rupture_set=None,
+                        slip_block='S', bins_block='MFD', h=EQW_H, paleo_curves=None):
+    """REWEIGHT 'equal-weight' (--group-weights equal-weight; 2026-12-02, the user's design): each data group weighted so
+    that the slip rates, the MFD bins and the paleo rates carry the same total relative precision. A group's precision I_g
+    is what a uniform relative shift eps of all its predictions about their targets costs, I_g eps^2: the sum over its
+    rows of the curvature of each row's misfit as fitted (on chi2's scale), (f(+h) - 2 f(0) + f(-h)) / (2 h^2) with the
+    prediction at d (1 + eps), h = EQW_H: the likelihood's own curves (the slip rates' exact densities or split normals,
+    the paleo sites' curves, MFD_GR's bins' PDFs; a Gaussian row gives d^2 exactly). w_g is proportional to 1 / I_g, scaled
+    so that sum_g w_g E_g = sum_g E_g, E_g the group's expected misfit as fitted (its share of the fit check): the total
+    expected misfit kept. Computed once from the cleaned problem, before sampling, and fixed for the run. paleo_curves:
+    {row: (th, best, sd)} in place of fitting the rupture set's sites (the self-test). Returns group_weights' dict with
+    I (group -> precision), E (group -> expected misfit as fitted) and curv (each data row's curvature, 0 elsewhere)."""
+    from cru_common import misfit_log_weight, split_terms, slip_pdf_tables, bin_targets
+    from paleo_misfit import curve_mode, fit_site, site_misfit, site_misfit_mixed, site_moments, site_moments_mixed
+    if slip_misfit not in ('split', 'exact') or mfd_misfit not in ('gaussian', 'pdf'):
+        raise SystemExit(f'--group-weights equal-weight: with the slip rates scored by their split normals or exact densities '
+                         f'and the MFD bins Gaussian or by their PDFs (here --slip-misfit {slip_misfit}, --mfd-misfit {mfd_misfit})')
+    GW = group_weights(P, 'equal', slip_block, bins_block)   # the groups, their rows, and their measurements
+    d = np.asarray(P['d'], float)[:P['G'].shape[0]]
+    sig2 = float(P['sigma']) ** 2
+    rg = GW['row_group']
+    curves = {}                                             # row -> (th, best, sd, mode, b): rows scored by a curve
+    if paleo_misfit != 'gaussian':
+        b_p = misfit_log_weight(paleo_misfit)
+        if paleo_curves is None:
+            from cru_common import find_rupture_set
+            from paleo_misfit import problem_sites
+            rd_p = find_rupture_set(rupture_set, search=False) if rupture_set else None
+            if rd_p is None:
+                raise SystemExit('--group-weights equal-weight with --paleo-misfit needs --rupture-set (the sites\' curves)')
+            sites, pm_rows, _ = problem_sites(P, rd_p)
+            paleo_curves = {int(r_): (fit_site(s_['best'], s_['q'], curve_mode(paleo_misfit))[0], s_['best'], s_['sd'])
+                            for r_, s_ in zip(pm_rows, sites)}
+        for r_, (th_, best_, sd_) in paleo_curves.items():
+            curves[int(r_)] = (np.asarray(th_, float), float(best_), float(sd_), paleo_misfit, b_p)
+    if mfd_misfit == 'pdf':
+        mf_rows = np.flatnonzero(np.asarray(P['block']) == list(P['block_names']).index(bins_block))
+        sd_b = bin_targets(P, bins_block)[0] / d[mf_rows]
+        for j_, r_ in enumerate(mf_rows):
+            curves[int(r_)] = (np.asarray(P['mfd_pdf_th'], float)[r_], float(np.asarray(P['mfd_pdf_best'], float)[r_]),
+                               float(sd_b[j_]), 'log', 1.0)
+    EXA = None
+    if slip_misfit == 'exact':
+        EXA = slip_pdf_tables(P, P['split_lo2'], P['split_hi2'])[0]
+        if EXA is None:
+            raise SystemExit('--group-weights equal-weight: --slip-misfit exact needs the problem\'s exact densities')
+    eps = np.array([-h, 0.0, h])
+    curv = np.zeros(len(d))
+    for g_ in GW['w']:
+        rows = np.flatnonzero(rg == g_)
+        cr = np.array([int(r_) in curves for r_ in rows], bool)
+        if g_ == 'slip':
+            f = split_terms(P, rows, d[rows][None, :] * eps[:, None], EXA) / sig2       # (3, rows)
+            curv[rows] = (f[2] - 2.0 * f[1] + f[0]) / (2.0 * h * h)
+            continue
+        curv[rows[~cr]] = d[rows[~cr]] ** 2 / sig2                                     # Gaussian rows: exactly
+        for r_ in rows[cr]:
+            th_, best_, sd_, mode_, b_ = curves[int(r_)]
+            y_ = d[r_] * (1.0 + eps)
+            with np.errstate(divide='ignore'):
+                f = (site_misfit(th_, best_, np.log(np.maximum(y_ * sd_, 0.0)), curve_mode(mode_)) if b_ >= 1
+                     else site_misfit_mixed(th_, best_, sd_, y_, mode_, b_))
+            curv[r_] = (f[2] - 2.0 * f[1] + f[0]) / (2.0 * h * h)
+    I = {g_: float(curv[rg == g_].sum()) for g_ in GW['w']}
+    E = dict(GW['n'])                                       # the fit check's shares, as fitted
+    if EXA is not None and 'slip' in E:
+        Ee_, _, t2_, _ = exact_slip_moments(P, EXA)
+        E['slip'] += Ee_ - t2_
+    for r_, (th_, best_, sd_, mode_, b_) in curves.items():
+        g_ = rg[r_] if r_ < len(rg) else ''
+        if g_ in E:
+            E[g_] += (site_moments(th_, best_, 'log')[0] if mode_ == 'log' else
+                      site_moments_mixed(th_, best_, sd_, mode_, b_)[0]) - 1.0
+    if min(I.values()) <= 0:
+        raise SystemExit('--group-weights equal-weight: a group\'s precision is not positive: '
+                         + ', '.join(f'{g_} {v_:.4g}' for g_, v_ in I.items()))
+    k_ = sum(E.values()) / sum(E[g_] / I[g_] for g_ in I)
+    w = {g_: k_ / I[g_] for g_ in I}
+    row = np.ones(P['G'].shape[0])
+    for g_ in w:
+        row[rg == g_] = w[g_]
+    return dict(GW, w=w, row=row, I=I, E=E, curv=curv, mode='equal-weight')
+
+
 def vc_spec(T, P, GL, pm_rows, mf_rows, a):
     """DATATYPES_EQUAL 'learned': each group's data rows (the summed slip rates' rows with the slip rates', which their
     tables carry), its expected misfit as fitted if its uncertainties are right (the fit check's parts: a Gaussian
@@ -6422,7 +6550,7 @@ def main():
                          "(REWEIGHT 'learned' in the notebook: 4, since 2026-11-27, so that a group the rates can fit "
                          "exactly, the MFD, can neither collapse nor run away; integrated out, each group's misfit a "
                          "Student-t with NU degrees of freedom); 0 (default): Jeffreys' prior, as before")
-    ap.add_argument('--group-weights', default=None, choices=['equal', 'learned', 'learned-equal', 'even', 'even-mad'],
+    ap.add_argument('--group-weights', default=None, choices=['equal', 'equal-weight', 'learned', 'learned-equal', 'even', 'even-mad'],
                     help='DATATYPES_EQUAL: weight each data group\'s log likelihood. equal (DATATYPES_EQUAL \'fixed\'): so '
                          'that the slip rates (with the summed slip rates), the MFD bins and the paleo rates count equally, '
                          'each as a third of their effective measurements in all (the fit check\'s counts). learned '
@@ -6433,7 +6561,10 @@ def main():
                          'term, its tolerance in effect TAU / sqrt(w). chi2 as fitted and every group\'s misfit are '
                          'recorded unweighted. even (REWEIGHT \'even-RMS\'): OpenSHA\'s even-fit rule in burn-in on each '
                          'group\'s RMS misfit, then frozen; even-mad (\'even-MAD\', 2026-11-30): the same rule on each group\'s '
-                         'mean absolute deviation per measurement over its expected value (mad_spec)')
+                         'mean absolute deviation per measurement over its expected value (mad_spec); equal-weight (\'equal-weight\', '
+                         '2026-12-02): fixed weights from the cleaned problem, each group\'s total relative precision (the '
+                         'curvature of its rows\' misfits under a relative shift of their predictions) made the same, the total '
+                         'expected misfit kept (equal_weight_groups)')
     ap.add_argument('--mfd-gr-tau', type=float, default=None, metavar='TAU',
                     help='MFD_GR_TAU, with --mfd-misfit pdf (MFD_GR): the bins scored jointly about each draw\'s G-R curve, '
                          'its b and level (ln of the N scaling times the magnitude-uncertainty factor) each chain\'s '
@@ -6617,8 +6748,12 @@ def main():
     report_to(a.out + '_log.txt')                        # everything printed below is also kept with the run
     P = load_problem(a.problem)
     n = P['G'].shape[1]
+    if a.group_weights == 'equal-weight' and (a.mfd_summary or a.mfd_gr_tau is not None or a.down_the_middle):
+        raise SystemExit('--group-weights equal-weight is not implemented with --mfd-summary, --mfd-gr-tau or --down-the-middle')
     GW = (group_weights(P, a.group_weights, a.slip_block, a.bins_block, mfd_n=2.0 if a.mfd_summary else None)
-          if a.group_weights == 'equal' else None)   # DATATYPES_EQUAL
+          if a.group_weights == 'equal' else   # DATATYPES_EQUAL
+          equal_weight_groups(P, a.slip_misfit, a.mfd_misfit, a.paleo_misfit, a.rupture_set, a.slip_block, a.bins_block)
+          if a.group_weights == 'equal-weight' else None)   # REWEIGHT 'equal-weight': from the cleaned problem, fixed
     GL = group_weights(P, 'equal', a.slip_block, a.bins_block) if a.group_weights in LEARNED_MODES else None   # 'learned': the
     gw = (lambda g_: 1.0) if GW is None else (lambda g_: GW['w'].get(g_, 1.0))                              # groups alone
     if GL is not None:
@@ -6652,7 +6787,17 @@ def main():
                 '(' + ', '.join(f'{g_} {GL["n"][g_]:.1f} measurements' for g_ in GL['w'])
                 + ('; the summed slip rates with the slip rates' if a.slip_sum else '') + ') at every recorded draw, given the group\'s misfit: Jeffreys\' prior, w ~ Gamma(E / 2, rate '
                 'chi2 / 2); every weight starts at 1; chi2 as fitted and each group\'s misfit recorded unweighted')
-    if GW is not None:
+    if GW is not None and GW.get('mode') == 'equal-weight':
+        print('group weights (--group-weights equal-weight, REWEIGHT \'equal-weight\'): each data group\'s log likelihood '
+              'weighted so that the groups carry the same total relative precision, w_g proportional to 1 / I_g, I_g eps^2 '
+              f'the cost of shifting all of a group\'s predictions by a relative eps (each row\'s misfit\'s curvature at '
+              f'+-{EQW_H:g} about its target, from the likelihood\'s own curves), scaled so that sum w_g E_g = sum E_g (E_g '
+              'the group\'s expected misfit as fitted; the total expected misfit kept), computed from the cleaned problem and '
+              'fixed for the run: ' + ', '.join(f'{g_} I {GW["I"][g_]:,.0f}, E {GW["E"][g_]:.1f}, x {GW["w"][g_]:.3f}' for g_ in GW['w'])
+              + f' (each group\'s weighted precision {next(iter(GW["w"].values())) * next(iter(GW["I"].values())):,.0f})'
+              + (' (the summed slip rates with the slip rates\' weight)' if a.slip_sum else '') + '; '
+              'chi2 as fitted and each group\'s misfit recorded unweighted')
+    elif GW is not None:
         print('group weights (--group-weights equal): each data group\'s log likelihood weighted so that the groups count '
               'equally, ' + ', '.join(f'{g_} {GW["n"][g_]:.1f} measurements x {GW["w"][g_]:.3f}' for g_ in GW['w'])
               + f' = {sum(GW["n"].values()) / len(GW["w"]):.1f} each' + (' (the summed slip rates with the slip rates\' weight)' if a.slip_sum else '') + '; '

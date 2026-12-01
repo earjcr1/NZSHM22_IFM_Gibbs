@@ -1521,7 +1521,7 @@ def run_settings(config, problem):
     if 'reweight' not in cfg and 'datatypes_equal' in cfg:   # REWEIGHT's names (2026-11-30) for a run from before them
         v_ = cfg['datatypes_equal']
         cfg['reweight'] = ({False: None, None: None, True: 'equal-count', 'fixed': 'equal-count', 'even': 'even-RMS',
-                            'even-mad': 'even-MAD'}.get(v_, v_) if v_ is None or isinstance(v_, (bool, str)) else v_)
+                            'even-mad': 'even-MAD', 'equal-weight': 'equal-weight'}.get(v_, v_) if v_ is None or isinstance(v_, (bool, str)) else v_)
     if 'neutral_prior' not in cfg and ('preset' in cfg or 'run_minutes' in cfg):   # NEUTRAL_PRIOR (2026-11-27): before it, off
         cfg['neutral_prior'] = False
     if 'mfd_gr_tau' not in cfg and ('preset' in cfg or 'run_minutes' in cfg):      # MFD_GR_TAU (2026-11-18, in place of MFD_STEP_SD):
