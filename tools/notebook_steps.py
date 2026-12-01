@@ -85,6 +85,12 @@ def setup(g):
     _check(tt is None or tt is False or (num(tt) and 0 < tt <= 180), 'TURN_MAX', tt,
            'give the largest turn kept, in degrees, from one subsection\'s orientation to the next along a rupture (150: '
            'halfway between conjugate faults\' 120 and doubling back), or False for every rupture of the rupture set')
+    tp = g.get('TURN_PIECES', False)                    # TURN_PIECES (2026-12-01): the turn pieces added, at TURN_MAX's limit
+    _check(isinstance(tp, bool) and (not tp or num(tt)), 'TURN_PIECES', tp,
+           'use True (the pieces of the ruptures TURN_MAX leaves out added, tools/turn_pieces.py; needs TURN_MAX in degrees) '
+           'or False')
+    _check(not (tp and jc is not None), 'TURN_PIECES', tp, 'TURN_PIECES and JUNCTION_CUTS each make their own rupture set: '
+           'use one of them')
     _check(isinstance(g.get('NEUTRAL_PRIOR', False), bool), 'NEUTRAL_PRIOR', g.get('NEUTRAL_PRIOR'),
            "use True (each rupture's prior odds weighted so that the prior's own slip-rate profile has the targets' shape) "
            'or False')
@@ -171,6 +177,7 @@ def record_config(**more):
             moment_constant=g.get('MOMENT_CONSTANT', 9.05),
             csep_region=g.get('CSEP_REGION', False), trace_jump_max=g.get('TRACE_JUMP_MAX') or None,   # TRACE_JUMP_MAX (2026-11-26)
             turn_max=g.get('TURN_MAX') or None,  # TURN_MAX (2026-11-30): degrees, or None (off)
+            turn_pieces=bool(g.get('TURN_PIECES', False)),   # TURN_PIECES (2026-12-01)
             junction_cuts=g.get('JUNCTION_CUTS'), mmin=g.get('MMIN', 6.8),   # CSEP_REGION (2026-11-26); off for notebooks from before it
             datatypes_equal=REWEIGHT_CONFIG[g['REWEIGHT']],   # REWEIGHT under its old key and values, for older runs' readers
             reweight=g['REWEIGHT'],          # and its name since 2026-11-30 (None, 'equal-count', 'even-RMS', 'even-MAD')
@@ -361,6 +368,35 @@ def junction_cuts():
     record_config(rupture_dir=out, rupture_dir_source=src)
 
 
+def turn_pieces():
+    """TURN_PIECES (2026-12-01, the user's switch): with TURN_MAX, RUPTURE_DIR pointed at the rupture set with the pieces
+    of the ruptures TURN_MAX leaves out added (tools/turn_pieces.py, at TURN_MAX's limit), for every step after; the
+    original rupture set kept as RUPTURE_DIR_SOURCE. A set made before is used when its marker (turn_pieces.json) names
+    this source and limit: the data folder's sibling <DATA_DIR>-turnpieces/ruptures (made by hand, shared between runs)
+    or RUN_DIR/turn_pieces; otherwise one is made in RUN_DIR/turn_pieces (about 5 minutes and 300 MB at 927k)."""
+    g = _G['g']
+    src = g.get('RUPTURE_DIR_SOURCE') or g['RUPTURE_DIR']
+    g['RUPTURE_DIR_SOURCE'] = src
+    if not g.get('TURN_PIECES') or not src:
+        return
+    from junction_cuts import marker
+    limit = float(g['TURN_MAX'])
+    ok = lambda m: (m and m.get('kind') == 'turn_pieces' and os.path.realpath(m['source']) == os.path.realpath(src)
+                    and float(m['limit']) == limit and m.get('mmin') is None)
+    shared = os.path.join(g['DATA_DIR'].rstrip(os.sep) + '-turnpieces', 'ruptures')
+    out = os.path.join(g['RUN_DIR'], 'turn_pieces')
+    use = next((d for d in (shared, out) if ok(marker(d))), None)
+    if use is None:
+        sh('turn_pieces.py', src, '--out', out, '--limit', limit)
+        use = out
+    else:
+        m = marker(use)
+        print(f'turn pieces: {use} (made {m["made"]}: {m["added"]:,} ruptures added after the original {m["base_ruptures"]:,} '
+              f'at {m["limit"]:g} degrees)')
+    g['RUPTURE_DIR'] = use
+    record_config(rupture_dir=use, rupture_dir_source=src)
+
+
 def cleaning_args():
     """preliminaries.py's arguments for the run's settings; notes the settings of a problem cleaned here before, which
     after_cleaning() compares."""
@@ -368,6 +404,7 @@ def cleaning_args():
     _G['before'] = _cleaned_settings() if os.path.exists('cru_clean.npz') else None
     D = g['DATA_DIR']
     junction_cuts()                                    # JUNCTION_CUTS: the rupture set with cut ruptures added, from here on
+    turn_pieces()                                      # TURN_PIECES: the turn pieces added, from here on (one or the other)
     if not g['RUPTURE_DIR']:                           # every row from the rupture set, always (2026-11-23, the user's
         raise FileNotFoundError('the inputs are built from the OpenSHA rupture set, and none was found '   # request; with
                                 f"(RUPTURE_SET {g['RUPTURE_SET']!r}, DATA_DIR {D})")   # MFD_GR since 2026-11-21): cru_A and

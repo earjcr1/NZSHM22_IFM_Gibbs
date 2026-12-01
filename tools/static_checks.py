@@ -203,7 +203,7 @@ check(not re.findall(r'^SLIP_BAND = ', cells[0][1], re.M) and 'slip_band' not in
       '--all-positive, Target.set_groups; the factor band, --band, --slip-band and --paleo-band, removed 2026-11-23), with the '
       'limits\' exact test (selftest_band) in both self-test sets and set_groups checked against set_positive and set_band')
 check(re.search(r'^MFD_MONO_OVERALL = True +#', cells[0][1], re.M) and re.search(r'^MFD_MONO_RUPTURES = True +#', cells[0][1], re.M)
-      and 'NOTEBOOK_DEFAULTS = dict(MFD_MONO_OVERALL=False, MFD_MONO_RUPTURES=False)' in src['run_config.py']
+      and 'NOTEBOOK_DEFAULTS = dict(MFD_MONO_OVERALL=False, MFD_MONO_RUPTURES=False,' in src['run_config.py']
       and 'MFD_MONO_OVERALL=' not in _RETIRED and 'MFD_MONO_RUPTURES=' not in _RETIRED
       and "fixed.update({k: ov.get(k, g.get(k, v)) for k, v in NOTEBOOK_DEFAULTS.items()})" in src['run_config.py']
       and retired('MFD_MONOTONIC', False) and 'mfd_monotonic' in _cfg_keys
@@ -601,6 +601,13 @@ check('\ndef make(' in open(f'{ROOT}/tools/turn_pieces.py').read() and "MARKER =
       'M >= 6.8, new ones only, each through the turn filter), written by junction_cuts.write_augmented and marked '
       'turn_pieces.json, which junction_cuts.marker/base_count read (references padded, minimum magnitudes from the originals) '
       'and cleaning reports')
+check(re.search(r'^TURN_PIECES = False +#', cells[0][1], re.M) and 'TURN_PIECES=False)' in src['run_config.py']
+      and '\ndef turn_pieces():' in STEPS and '    turn_pieces()   ' in STEPS and "turn_pieces=bool(g.get('TURN_PIECES', False))" in STEPS
+      and "'_turnpieces' if S.get('TURN_PIECES')" in src['run_config.py'] and "-turnpieces'" in STEPS,
+      'TURN_PIECES (2026-12-01, the user\'s switch; notebook default False, NOTEBOOK_DEFAULTS False): with TURN_MAX in degrees '
+      '(not with JUNCTION_CUTS), RUPTURE_DIR is the turn-pieces set at that limit, <DATA_DIR>-turnpieces/ruptures or '
+      'RUN_DIR/turn_pieces when its marker matches the source and limit, else made in RUN_DIR (notebook_steps.turn_pieces); '
+      'recorded; run name _turnpieces')
 check(not re.search(r'^JUNCTION_CUTS = ', cells[0][1], re.M) and "'JUNCTION_CUTS')" in src['run_config.py'] and not re.search(r'^MMIN = ', cells[0][1], re.M) and "g.get('MMIN', 6.8)" in STEPS
       and "'--min-mag'" in STEPS and 'args.min_mag' in src['preliminaries.py'] and '_mmin' in src['run_config.py'] and "'MMIN'" in open(f'{ROOT}/tools/make_summary_pdf.py').read()
       and '\ndef junction_cuts(' in STEPS and 'junction_cuts()' in STEPS and '_cuts' in src['run_config.py']

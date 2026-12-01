@@ -80,7 +80,8 @@ RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE
 # names), the whole MFD (the bins' totals plus the fixed off-fault and sub-seismogenic parts; MFD_MONOTONIC from 2026-11-30)
 # and the model's own bins (the rule before), either or both. A notebook without the lines (before 2026-12-01) reads them
 # as these, off; run_nb.py NAME=VALUE replaces the notebook's lines, or sets them for a notebook without them.
-NOTEBOOK_DEFAULTS = dict(MFD_MONO_OVERALL=False, MFD_MONO_RUPTURES=False)
+NOTEBOOK_DEFAULTS = dict(MFD_MONO_OVERALL=False, MFD_MONO_RUPTURES=False,
+                         TURN_PIECES=False)   # TURN_PIECES (2026-12-01, the user's switch): with TURN_MAX, the turn pieces added
 OVERRIDABLE = FIXED + tuple(RETIRED) + tuple(NOTEBOOK_DEFAULTS) + ('MMIN', 'RUN_DIR', 'RUN_PLAN', 'JUNCTION_CUTS')   # MMIN: out of the notebook since 2026-11-26   # JUNCTION_CUTS (set aside 2026-11-26): run_nb.py only    # what run_nb.py may set through _OVERRIDES (RUN_DIR: its own folder;
                                                # SPLIT_MERGE, set here by run_nb.py from 2026-11-25, is a notebook setting since
                                                # 2026-11-26, the user's request); RUN_PLAN: a fixed
@@ -184,6 +185,7 @@ def run_name(g, d):
             + ('_csep' if S.get('CSEP_REGION') else '')
             + (f"_jump{S['TRACE_JUMP_MAX']:g}" if S.get('TRACE_JUMP_MAX') else '')   # TRACE_JUMP_MAX (2026-11-26)
             + (f"_turn{S['TURN_MAX']:g}" if S.get('TURN_MAX') else '')               # TURN_MAX (2026-11-30)
+            + ('_turnpieces' if S.get('TURN_PIECES') else '')                          # TURN_PIECES (2026-12-01)
             + (f"_cuts{S['JUNCTION_CUTS']:g}" if S.get('JUNCTION_CUTS') else '')   # JUNCTION_CUTS (2026-11-26)
             + (f"_mmin{S['MMIN']:g}" if S.get('MMIN', 6.8) != 6.8 else '')       # MMIN (2026-11-26)     # CSEP_REGION (2026-11-26): on by default, named when on
             + ('_mfdgrb' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_B']) + 'N' + '-'.join(f'{x_:g}' for x_ in S['MFD_GR_N5'])
