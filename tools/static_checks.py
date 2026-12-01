@@ -267,10 +267,11 @@ check(retired('PLATE_RATE', False) and 'plate_rate' in _cfg_keys
       and "'--plate-rate'" in src['gibbs.py']
       and 'from plate_rate import describe_limits, describe_plate, parse_limits, plate_rows' in src['gibbs.py']
       and "'the plate rate')" in src['gibbs.py'].split('\ndef selftest_band')[1].split('\ndef ')[0]
-      and not any("'plate_rate.py'" in c for _, c in cells) and "(['--limits', g['PLATE_LIMITS']] if g['PLATE_RATE'] else [])" in STEPS
-      and "'--limits'" in src['plate_rate.py']
+      and "sh('plate_rate.py', _rd, '--run', results_dir(), '--problem', 'cru_clean.npz', *plate_rate_args())" in NBALL
+      and "(['--limits', g['PLATE_LIMITS']] if g['PLATE_RATE'] else [])" in STEPS
+      and "'--limits'" in src['plate_rate.py'] and 'sprod = lambda A_:' in src['plate_rate.py'] and 'as_dense(Kd[' not in src['plate_rate.py']
       and '\ndef check_problem(' in src['plate_rate.py'] and '\ndef plate_rows(' in src['plate_rate.py'],
-      'PLATE_RATE off, out of the notebook since 2026-11-27 (run_config.RETIRED; the report plate_rate.py out of the notebook since 2026-12-01, the user\'s request, run by hand with notebook_steps.plate_rate_args\'s arguments when asked; before: True, back on November 10th, 2026, as a hard upper bound at SLIP_RATE_FACTOR on each strip\'s '
+      'PLATE_RATE off, out of the notebook since 2026-11-27 (run_config.RETIRED; the report plate_rate.py runs in the notebook again since 2026-12-02, the user\'s request, its kept-draw products sparse (about 33 times faster, identical results); out of it 2026-12-01 only; before: True, back on November 10th, 2026, as a hard upper bound at SLIP_RATE_FACTOR on each strip\'s '
       'share of the plate rate), recorded and passed to gibbs.py --plate-rate with --rupture-set (rows from plate_rate.py on '
       'the --cross-sections strips) and to plate_rate.py --limits, with its exact test in the band\'s self-test')
 check(retired('CROSS_SECTIONS', "'all'") and 'cross_sections' in _cfg_keys

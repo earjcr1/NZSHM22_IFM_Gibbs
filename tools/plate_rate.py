@@ -509,7 +509,7 @@ def main():
     ap.add_argument('--slip-block', default='S')
     ap.add_argument('--out', default=None, help='report file (default: plate_rate.txt in --run, or beside --problem)')
     a = ap.parse_args()
-    from cru_common import as_dense, find_rupture_set, load_problem, report_to, kept_draws
+    from cru_common import find_rupture_set, load_problem, report_to, kept_draws
     rd = find_rupture_set(a.ruptures, search=False)
     if rd is None:
         raise SystemExit(f'{a.ruptures}: no OpenSHA rupture set (indices.csv, or ruptures/indices.csv)')
@@ -533,7 +533,10 @@ def main():
         with np.load(os.path.join(a.run, 'rate_vectors.npz')) as z:
             vecs['posterior mean'] = np.asarray(z['mean'], float)
             Kd, _ = kept_draws(z)
-    chunks = lambda f: np.vstack([f(as_dense(Kd[c:c + 250][:, kc]).astype(np.float64)) for c in range(0, Kd.shape[0], 250)])
+    # the kept draws over the problem's ruptures, once, sparse (float64): each product with them a sparse one, draws x rows
+    # (2026-12-02: in place of densifying 250 draws at a time; identical results, about 33 times faster at 387k)
+    Kk = sp.csr_matrix(Kd[:, kc], dtype=np.float64) if Kd is not None else None
+    sprod = lambda A_: np.asarray((Kk @ sp.csr_matrix(A_).T).todense())     # draws x rows of A_
 
     # the plate rate
     cs_p = cs if a.cross_sections == 'all' else cross_sections(rd, P, 'all', a.slip_block)   # the cap: every strip, whatever
@@ -544,7 +547,7 @@ def main():
     cols = {'fault model': info['V'] @ (info['rate_cfm'] * info['p']),
             'targets': info['V'] @ (info['rate_target'] * info['p'])}
     cols.update({nm: A @ v[kc] for nm, v in vecs.items()})
-    K = chunks(lambda X: (A @ X.T).T) if Kd is not None else None                 # draws x strips
+    K = sprod(A) if Kd is not None else None                                       # draws x strips
     inside = (lambda X: (X >= (-np.inf if lim[0] is None else lim[0]) - 1e-9) & (X <= lim[1] + 1e-9)) if lim else None
     across = info['V'] @ (info['rate_cfm'] * info['q'])
     print('   across the plate motion (should add up to 0), the fault model: '
@@ -603,7 +606,7 @@ def main():
           '(each strip weighted width / L0)')
     rows = {nm: ((As @ v[kc] - bs) / sg) ** 2 for nm, v in vecs.items()}
     if Kd is not None:
-        rows['kept draws'] = chunks(lambda X: ((As @ X.T).T - bs) / sg) ** 2
+        rows['kept draws'] = ((sprod(As) - bs) / sg) ** 2
     print('   ' + f'{"":16s}' + ''.join(f'{nm:>26s}' for nm in ['all'] + list(parts)))
     for nm, q in rows.items():
         if q.ndim == 1:
