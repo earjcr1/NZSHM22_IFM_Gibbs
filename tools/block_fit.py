@@ -148,7 +148,7 @@ def block_stats(P, runs, first=('S', 'MFD')):
         rh = (float(split_rhat(np.concatenate(x_runs, 0)[:, :, None])[0]) if same_len
               else max(float(split_rhat(x[:, :, None])[0]) for x in x_runs))
         out = dict(mean=float(allx.mean()), sd=float(allx.std()), mcse=float(allx.std() / np.sqrt(sum(n_eff))),
-                   rhat=rh, by_run=[float(x.mean()) for x in x_runs],
+                   rhat=rh, by_run=[float(x.mean()) for x in x_runs], draws=allx,
                    mcse_by_run=[float(x.std() / np.sqrt(e)) for x, e in zip(x_runs, n_eff)])
         if rows is not None and SUMM is not None and len(rows) == len(bin_rows) and np.array_equal(rows, bin_rows):
             M_ = SUMM['M']                                            # the mean model's sums against the catalogue's Gaussian
@@ -258,6 +258,72 @@ def table(stats, tot, labels):
     return lines
 
 
+# the blocks' colours, in a fixed order (slip, bins, paleo, any further block); the total is ink
+BLOCK_INKS = ('#2f6db5', '#e08a2e', '#2a9d8f', '#8a63c9', '#c0497a')
+TOTAL_INK, FIG_MUTED, FIG_GRID, FIG_BG = '#1f2328', '#6b7280', '#e5e7eb', '#fcfcfa'
+
+
+def misfit_figure(stats, tot, labels, path, desc):
+    """fig_misfit_draws.png: the recorded draws' chi2 as fitted, each row block's and the total, per measurement (each
+    divided by its share of the fit check, so 1 is the fit expected if the model matched the truth and the uncertainties
+    were right), as histograms on one axis; the total's +-1 sd of the fit check shaded."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+    names = list(stats)
+    per = {b: stats[b]['draws'] / stats[b]['measurements'] for b in names}
+    per_tot = tot['draws'] / tot['measurements']
+    hi = max(1.25, max(float(np.percentile(v, 99.95)) for v in list(per.values()) + [per_tot]) * 1.04)
+    step = next(w_ for w_ in (0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0) if hi / w_ <= 300)   # a round bin width
+    bins = np.arange(0.0, hi + step, step)
+    plt.rcParams.update({'font.size': 10.5, 'axes.edgecolor': FIG_MUTED, 'xtick.color': FIG_MUTED, 'ytick.color': FIG_MUTED})
+    fig, ax = plt.subplots(figsize=(12.5, 6), facecolor=FIG_BG)
+    ax.set_facecolor(FIG_BG)
+    top, handles = 0, []
+    for k, b in enumerate(names):
+        c = BLOCK_INKS[k % len(BLOCK_INKS)]
+        h, _ = np.histogram(per[b], bins)
+        top = max(top, h.max())
+        ax.stairs(h, bins, fill=True, color=c, alpha=0.5, zorder=3)
+        ax.stairs(h, bins, color=c, lw=1.0, zorder=3)
+        s = stats[b]
+        handles.append((Patch(facecolor=c, alpha=0.5, edgecolor=c),
+                        f'{labels.get(b, b)}: {per[b].mean():.2f} ± {per[b].std():.2f} per measurement   (chi2 {s["mean"]:,.1f} ± '
+                        f'{s["sd"]:.1f}; {s["rows"]:,} rows, {s["measurements"]:,.1f} measurements)'))
+    h, _ = np.histogram(per_tot, bins)
+    top = max(top, h.max())
+    ax.stairs(h, bins, color=TOTAL_INK, lw=1.7, zorder=4)
+    handles.append((Line2D([], [], color=TOTAL_INK, lw=1.7),
+                    f'total: {per_tot.mean():.2f} ± {per_tot.std():.2f} per measurement   (chi2 {tot["mean"]:,.1f} ± {tot["sd"]:.1f}; '
+                    f'{tot["measurements"]:,.1f} measurements)'))
+    sd1 = tot['meas_sd'] / tot['measurements']
+    ax.axvspan(1 - sd1, 1 + sd1, color='#9ca3af', alpha=0.22, lw=0, zorder=1)
+    ax.axvline(1, color=FIG_MUTED, lw=1.2, ls=(0, (4, 3)), zorder=2)
+    ax.text(1 + sd1 + 0.01 * hi, top * 1.03, 'expected: 1\n(the total\'s ± 1 sd shaded)', ha='left', va='bottom', fontsize=9,
+            color=FIG_MUTED)
+    leg = ax.legend(*zip(*handles), frameon=False, fontsize=9.5, loc='upper right', handlelength=1.6)
+    leg.get_texts()[-1].set_fontweight('bold')
+    ax.set_xlim(0, hi)
+    ax.set_ylim(0, top * 1.6)
+    ax.set_xlabel('misfit per measurement of each recorded draw (chi2 as fitted / its share of the fit check)')
+    ax.set_ylabel(f'recorded draws per {step:g}')
+    ax.grid(axis='x', color=FIG_GRID, lw=0.6)
+    ax.set_axisbelow(True)
+    for sp_ in ('top', 'right'):
+        ax.spines[sp_].set_visible(False)
+    ax.set_title(f'Misfits of the recorded draws per measurement, total and by data type: {desc}', loc='left', fontsize=12.5,
+                 color=TOTAL_INK, fontweight='bold', pad=14)
+    fig.text(0.07, -0.03, 'Each block as the runs\' likelihood scores it, unweighted (the REWEIGHT weights are not applied), divided by its '
+             'measurements: its share of the fit check, its chi2 if the model matched the truth\nand the uncertainties were right '
+             '(block_fit_report.txt). The slip rates count one measurement per section. Bins of equal width; every recorded draw '
+             'after burn-in, all chains and runs pooled.', fontsize=8.5, color=FIG_MUTED)
+    fig.savefig(path, dpi=150, bbox_inches='tight', facecolor=FIG_BG)
+    plt.close(fig)
+    return path
+
+
 def mfd_note(P, stats, bins_block='MFD'):
     """A line on the MFD bins' uncertainty setting, and whether their misfit can say anything about it."""
     if bins_block not in stats:
@@ -285,6 +351,8 @@ def main():
     ap.add_argument('--slip-block', default='S', help='the slip-rate rows (default S), for the labels')
     ap.add_argument('--bins-block', default='MFD', help='the magnitude-bin rows (default MFD), for the labels')
     ap.add_argument('--out', default=None, help='also write the report to this text file')
+    ap.add_argument('--figure', default=None, help='the recorded draws\' misfits per measurement, by block and in total '
+                    '(default: fig_misfit_draws.png beside --out; none without --out; "none" for no figure)')
     ap.add_argument('--selftest', action='store_true', help='check the arithmetic and the MFD helpers on synthetic problems')
     a = ap.parse_args()
     if a.selftest:
@@ -302,6 +370,11 @@ def main():
     note = mfd_note(P, stats, a.bins_block)
     if note:
         print(note)
+    fig = a.figure if a.figure is not None else (os.path.join(os.path.dirname(os.path.abspath(a.out)), 'fig_misfit_draws.png')
+                                                 if a.out else 'none')
+    if fig != 'none':
+        short = ', '.join(f'{os.path.basename(r)} ({K} chains x {D} draws)' for r, (K, D) in zip(a.runs, shapes))
+        print(f'wrote {misfit_figure(stats, tot, labels, fig, short)}')
 
 
 # --------------------------------------------------------------------------- self-test
@@ -372,6 +445,12 @@ def selftest():
               f'chains stuck apart in one block show in that block\'s R-hat ({st2["B2:var"]["rhat"]:.3f}) and not in others')
         note = mfd_note(P, stats)
         check(note is not None and 'as the inputs give them' in note, 'the MFD note names the setting: ' + str(note))
+        check(all(len(s['draws']) == 2 * 3 * 400 and abs(s['draws'].mean() - s['mean']) < 1e-9 * s['mean'] for s in stats.values())
+              and abs(tot['draws'].mean() - tot['mean']) < 1e-9 * tot['mean']
+              and np.allclose(tot['draws'], sum(s['draws'] for s in stats.values())),
+              'each block keeps every draw\'s chi2 (2 runs x 3 chains x 400), and the total\'s draws are the blocks\' added up')
+        fpath = misfit_figure(stats, tot, block_labels(P['block_names']), os.path.join(tmp, 'fig_misfit_draws.png'), 'synthetic')
+        check(os.path.getsize(fpath) > 10000, f'the misfit figure renders ({os.path.getsize(fpath):,} bytes)')
     finally:
         shutil.rmtree(tmp)
 

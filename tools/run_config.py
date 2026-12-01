@@ -57,13 +57,10 @@ FIXED = ('SLIP_SECTIONS', 'RUPTURE_SET', 'CFM_RATE_LINKS', 'DOWN_THE_MIDDLE',
          'SLIP_BLOCK', 'BIN_BLOCK', 'MFD_UNCERTAINTY', 'DISPERSED_STARTS')
 # Retired from the notebook on 2026-11-27 (the user's request: to see whether the Alpine Fault's edge-versus-centre misfit
 # can be solved without them), their code kept in the scripts: the summed slip rates along cross-sections (SLIP_SUM, its
-# SLIP_SUM_L0 and CROSS_SECTIONS), the plate-rate cap (PLATE_RATE), the monotonic MFD (MFD_MONOTONIC; since 2026-12-01 MFD_MONO_OVERALL and MFD_MONO_RUPTURES) and the tapered slip
+# SLIP_SUM_L0 and CROSS_SECTIONS), the plate-rate cap (PLATE_RATE), the monotonic MFD (MFD_MONOTONIC; back in the notebook since 2026-12-01 as MFD_MONO_OVERALL and MFD_MONO_RUPTURES, NOTEBOOK_DEFAULTS) and the tapered slip
 # along ruptures (SLIP_ALONG_RUPTURE; uniform, the inputs'). Off here; an older notebook that still sets one keeps its value,
 # and run_nb.py may set them for tests (e.g. run_nb.py ... PLATE_RATE=True).
 RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE=False,
-               MFD_MONO_OVERALL=False,                 # the monotonic MFD in two forms (2026-12-01, the user's names): the whole
-               MFD_MONO_RUPTURES=False,                # MFD (bins + fixed off-fault/sub-seismogenic parts; MFD_MONOTONIC from
-                                                       # 2026-11-30) and the model's own bins (the rule before); either or both
                MFD_MONOTONIC=False,                    # an older notebook's or run_nb.py's MFD_MONOTONIC=True: MFD_MONO_OVERALL
                SLIP_ALONG_RUPTURE='uniform',
                TRACE_JUMP_MAX=False,                   # out of the notebook and the docs since 2026-11-30 (the user's request):
@@ -79,7 +76,12 @@ RETIRED = dict(SLIP_SUM=False, SLIP_SUM_L0=100, CROSS_SECTIONS='all', PLATE_RATE
 # (reading 1, gibbs.py --mfd-misfit pdf), with nothing else to set. The model's own b and N5 (reading 2, gibbs.py
 # --mfd-summary, 2026-11-27) and the bins about a drawn G-R curve (gibbs.py --mfd-gr-tau, 2026-11-18) are set aside: their
 # code stays in gibbs.py, reachable from its command line only.
-OVERRIDABLE = FIXED + tuple(RETIRED) + ('MMIN', 'RUN_DIR', 'RUN_PLAN', 'JUNCTION_CUTS')   # MMIN: out of the notebook since 2026-11-26   # JUNCTION_CUTS (set aside 2026-11-26): run_nb.py only    # what run_nb.py may set through _OVERRIDES (RUN_DIR: its own folder;
+# Back in the notebook since 2026-12-01 (the user's request; both on there): the monotonic MFD in two forms (the user's
+# names), the whole MFD (the bins' totals plus the fixed off-fault and sub-seismogenic parts; MFD_MONOTONIC from 2026-11-30)
+# and the model's own bins (the rule before), either or both. A notebook without the lines (before 2026-12-01) reads them
+# as these, off; run_nb.py NAME=VALUE replaces the notebook's lines, or sets them for a notebook without them.
+NOTEBOOK_DEFAULTS = dict(MFD_MONO_OVERALL=False, MFD_MONO_RUPTURES=False)
+OVERRIDABLE = FIXED + tuple(RETIRED) + tuple(NOTEBOOK_DEFAULTS) + ('MMIN', 'RUN_DIR', 'RUN_PLAN', 'JUNCTION_CUTS')   # MMIN: out of the notebook since 2026-11-26   # JUNCTION_CUTS (set aside 2026-11-26): run_nb.py only    # what run_nb.py may set through _OVERRIDES (RUN_DIR: its own folder;
                                                # SPLIT_MERGE, set here by run_nb.py from 2026-11-25, is a notebook setting since
                                                # 2026-11-26, the user's request); RUN_PLAN: a fixed
                                                # plan, dict(chains, sweeps, burn, thin, replicates), in place of RUN_MINUTES's, for tests)
@@ -120,6 +122,7 @@ def derived_settings(g):
                  SLIP_BLOCK=SLIP_BLOCK, BIN_BLOCK=BIN_BLOCK, MFD_UNCERTAINTY=MFD_UNCERTAINTY)
     fixed['DISPERSED_STARTS'] = DISPERSED_STARTS
     fixed.update({k: ov.get(k, g.get(k, v)) for k, v in RETIRED.items()})   # retired from the notebook (2026-11-27)
+    fixed.update({k: ov.get(k, g.get(k, v)) for k, v in NOTEBOOK_DEFAULTS.items()})   # the notebook's, else off (2026-12-01)
     for k in ('MFD_MONO_OVERALL', 'MFD_MONO_RUPTURES'):
         if not isinstance(fixed[k], bool):
             raise ValueError(f'{k} = {fixed[k]!r}: use True or False')

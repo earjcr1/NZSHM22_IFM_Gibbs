@@ -202,8 +202,11 @@ check(not re.findall(r'^SLIP_BAND = ', cells[0][1], re.M) and 'slip_band' not in
       'notebook: no SLIP_BAND since 2026-11-10; every slip-rate, paleo and MFD prediction kept above zero (gibbs.py '
       '--all-positive, Target.set_groups; the factor band, --band, --slip-band and --paleo-band, removed 2026-11-23), with the '
       'limits\' exact test (selftest_band) in both self-test sets and set_groups checked against set_positive and set_band')
-check(retired('MFD_MONO_OVERALL', False) and retired('MFD_MONO_RUPTURES', False) and retired('MFD_MONOTONIC', False)
-      and 'mfd_monotonic' in _cfg_keys
+check(re.search(r'^MFD_MONO_OVERALL = True +#', cells[0][1], re.M) and re.search(r'^MFD_MONO_RUPTURES = True +#', cells[0][1], re.M)
+      and 'NOTEBOOK_DEFAULTS = dict(MFD_MONO_OVERALL=False, MFD_MONO_RUPTURES=False)' in src['run_config.py']
+      and 'MFD_MONO_OVERALL=' not in _RETIRED and 'MFD_MONO_RUPTURES=' not in _RETIRED
+      and "fixed.update({k: ov.get(k, g.get(k, v)) for k, v in NOTEBOOK_DEFAULTS.items()})" in src['run_config.py']
+      and retired('MFD_MONOTONIC', False) and 'mfd_monotonic' in _cfg_keys
       and any("a += ['--mfd-monotonic', g['MFD_MONOTONIC']]" in c for c in [NBALL]) and not any('MFD_RISE_SD' in c for c in [NBALL])
       and "'--mfd-monotonic', nargs='?', const='overall'" in src['gibbs.py'] and 'mfd_rise_sd' not in src['gibbs.py']
       and "mode=a.mfd_monotonic" in src['gibbs.py'] and "if mode in ('ruptures', 'both'):" in src['cru_common.py']
@@ -212,8 +215,9 @@ check(retired('MFD_MONO_OVERALL', False) and retired('MFD_MONO_RUPTURES', False)
       and "MFD allowance (upper <= lower +" in src['gibbs.py'].split('\ndef selftest_band')[1].split('\ndef ')[0]
       and '\ndef mfd_monotonic_repair(' in src['cru_common.py'] and 'mfd_fixed=None if mfd_fixed_info is None' in src['preliminaries.py']
       and "mfd_fixed=z['mfd_fixed']" in src['cru_common.py'] and "MM['cons'] is None" in open(f'{ROOT}/tools/best_fit_as_fitted.py').read(),
-      'MFD_MONO_OVERALL and MFD_MONO_RUPTURES (2026-12-01, the user\'s names) off, out of the notebook (run_config.RETIRED; '
-      'MFD_MONOTONIC, out of the notebook since 2026-11-27, read as MFD_MONO_OVERALL; before: on since the user\'s commit '
+      'MFD_MONO_OVERALL and MFD_MONO_RUPTURES (2026-12-01, the user\'s names) in the notebook, both True (back since 2026-12-01, the '
+      'user\'s request; a notebook without the lines reads them as False, run_config.NOTEBOOK_DEFAULTS; out of the notebook '
+      '2026-11-27 to 12-01); MFD_MONOTONIC, an older notebook\'s, read as MFD_MONO_OVERALL; before: on since the user\'s commit '
       '90b520a, 2026-11-24; off by default from 2026-11-09, True from November 10th, out of the notebook from November 4th), '
       'recorded as mfd_monotonic (overall, ruptures, both or False) and passed to gibbs.py --mfd-monotonic <mode>: overall keeps '
       'the whole MFD non-increasing, the bins\' totals plus the fixed off-fault and sub-seismogenic parts that cleaning saves '
@@ -263,10 +267,10 @@ check(retired('PLATE_RATE', False) and 'plate_rate' in _cfg_keys
       and "'--plate-rate'" in src['gibbs.py']
       and 'from plate_rate import describe_limits, describe_plate, parse_limits, plate_rows' in src['gibbs.py']
       and "'the plate rate')" in src['gibbs.py'].split('\ndef selftest_band')[1].split('\ndef ')[0]
-      and "sh('plate_rate.py', _rd, '--run', results_dir(), '--problem', 'cru_clean.npz', *plate_rate_args())" in NBALL and "(['--limits', g['PLATE_LIMITS']] if g['PLATE_RATE'] else [])" in STEPS
+      and not any("'plate_rate.py'" in c for _, c in cells) and "(['--limits', g['PLATE_LIMITS']] if g['PLATE_RATE'] else [])" in STEPS
       and "'--limits'" in src['plate_rate.py']
       and '\ndef check_problem(' in src['plate_rate.py'] and '\ndef plate_rows(' in src['plate_rate.py'],
-      'PLATE_RATE off, out of the notebook since 2026-11-27 (run_config.RETIRED; the report plate_rate.py still runs, plate_rate_args; before: True, back on November 10th, 2026, as a hard upper bound at SLIP_RATE_FACTOR on each strip\'s '
+      'PLATE_RATE off, out of the notebook since 2026-11-27 (run_config.RETIRED; the report plate_rate.py out of the notebook since 2026-12-01, the user\'s request, run by hand with notebook_steps.plate_rate_args\'s arguments when asked; before: True, back on November 10th, 2026, as a hard upper bound at SLIP_RATE_FACTOR on each strip\'s '
       'share of the plate rate), recorded and passed to gibbs.py --plate-rate with --rupture-set (rows from plate_rate.py on '
       'the --cross-sections strips) and to plate_rate.py --limits, with its exact test in the band\'s self-test')
 check(retired('CROSS_SECTIONS', "'all'") and 'cross_sections' in _cfg_keys
@@ -478,6 +482,16 @@ check(not re.search(r'^(BLOCK_WEIGHTS|PILOT_LENGTHS|PILOT_TOL) =', cfg, re.M) an
       'notebook has no BLOCK_WEIGHTS, PILOT_LENGTHS or PILOT_TOL setting and runs no block_weights.py')
 cc = [i for i, c in cells if 'sh(' in c and "'block_fit.py'" in c]
 check(len(cc) == 1, f'notebook runs block_fit.py once, for the fit report (cells {cc})')
+check("'fig_misfit_draws.png'" in src['block_fit.py'] and '\ndef misfit_figure(' in src['block_fit.py']
+      and any("'--out', os.path.join(OUT, 'block_fit_report.txt'))" in c for i, c in cells if i in cc),
+      'block_fit.py draws fig_misfit_draws.png beside its report (the notebook\'s --out): each recorded draw\'s misfit per '
+      'measurement, by block and in total (2026-12-01, the user\'s request), with its test in block_fit.py --selftest')
+_ck = src['checkup.py'] if 'checkup.py' in src else open(f'{ROOT}/tools/checkup.py').read()
+check("own = [i for i, k in enumerate(sn) if k in ('paleo misfit', 'mfd misfit', 'slip sum')]" in _ck
+      and "participation by magnitude range (kept draws" not in _ck and 'TICA' in _ck,
+      'checkup.py leaves to check_convergence.py what it covers (2026-12-01, the user\'s request): the misfit, total rate, '
+      'ruptures on and fractions on, and the faults\' participation by magnitude range; it keeps the paleo and MFD misfits, '
+      'the parent faults\', paleo sites\' and bins\' predictions, TICA, tension and drift')
 cdefs = {n.name for n in ast.walk(trees['cru_common.py']) if isinstance(n, (ast.FunctionDef, ast.Assign)) and hasattr(n, 'name')}
 cnames = {t.id for n in ast.walk(trees['cru_common.py']) if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
 check({'magnitude_bins', 'mfd_uncertainty', 'mfd_implied', 'scale_rows'} <= cdefs and 'MFD_UNCERTAINTY_OPTIONS' in cnames
