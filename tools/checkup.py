@@ -8,14 +8,15 @@ RUN is a gibbs.py run (its --out, e.g. spikeslab/main_rep0). Writes REPORT (defa
 its flags first. Three parts:
 
 1. Slow modes (the search that found the Wairau / northern Alpine M7.8-8.1 mode in the 480-minute run, 2026-11-25,
-   widened): split R-hat, effective draws and tau (sweeps) of
+   widened), what check_convergence.py does not already cover: split R-hat, effective draws and tau (sweeps) of
    - from the predictions recorded at every draw: each parent fault's mean slip-rate prediction, each paleo site's and
-     each bin's predicted rate, and the run's summaries (misfit by group, ruptures on, the total rate);
-   - from the kept draws: each parent fault's participation (the summed rate of the ruptures crossing it) in each of
-     RANGES, for those carrying at least MIN_SHARE of a range's rate;
-   ranked worst first; then the slowest time-lagged components (TICA) of the log participations, each with its tau,
-   R-hat and the parent-fault ranges that load on it most. Flagged: R-hat at or above max(1.01, the noise baseline),
-   or fewer than MIN_ESS effective draws.
+     each bin's predicted rate, and the paleo and MFD misfits (and the summed slip rates' term, when the run has it);
+   ranked worst first; then the slowest time-lagged components (TICA) of the log participations from the kept draws
+   (each parent fault's summed rate of the ruptures crossing it in each of RANGES, for those carrying at least
+   MIN_SHARE of a range's rate), each with its tau, R-hat and the parent-fault ranges that load on it most. Flagged:
+   R-hat at or above max(1.01, the noise baseline), or fewer than MIN_ESS effective draws.
+   Left to check_convergence.py since 2026-12-01 (the user's request): the misfit, the total rate, the ruptures on and
+   each bin's fraction on, and each fault's participation by magnitude range (its regional check).
 2. Tension: each data row's posterior median prediction placed in its own target density (its percentile there: the
    exact slip-rate densities, the paleo sites' curves, MFD_GR's bin PDFs; z-scores for rows scored as Gaussians), by
    group (slip rates per section, as the likelihood counts them), the furthest named; and the summed slip-rate strips
@@ -143,8 +144,10 @@ def main():
         for j in range(z['hyper_pi'].shape[2]):
             summ[f'fraction on, M{mlo[j]:.1f}'] = z['hyper_pi'][:, :, j]
     sn = list(summ)
-    sarr = np.stack([summ[k][:, w:] for k in sn], 2)
-    tables.append(('summaries', scan(sn, sarr, gap, base(len(sn)))))
+    sarr = np.stack([summ[k][:, w:] for k in sn], 2)        # all of them for the drift (part 3)
+    own = [i for i, k in enumerate(sn) if k in ('paleo misfit', 'mfd misfit', 'slip sum')]   # the rest: check_convergence.py
+    if own:
+        tables.append(('summaries', scan([sn[i] for i in own], sarr[:, :, own], gap, base(len(own)))))
     if y is not None:
         Ys = y[:, :, srow].astype(np.float64)
         npar = len(parents)
@@ -182,10 +185,7 @@ def main():
         arr = np.stack([V[o][:, keep] for o in order])
         kgap = float(np.median(np.diff(np.sort(idx[idx[:, 0] == ch[0], 1])))) * thin
         lab = [f'{parents[k // nr]}, {range_label(*RANGES[k % nr])} ({100 * m[k] / tot[k % nr]:.2g}% of the range)' for k in keep]
-        kb = rhat_noise(len(ch), per, len(keep))
-        tables.append((f'parent faults\' participation by magnitude range (kept draws: {len(ch)} chains x {per}, '
-                       f'{kgap:.0f} sweeps apart)', scan(lab, arr, kgap, kb)))
-        # TICA on the log participations
+        # TICA on the log participations (their R-hat one by one: check_convergence.py's regional check)
         Z = np.log10(arr + 1e-7 * tot.max())
         Z = (Z - Z.mean((0, 1))) / np.where(Z.std((0, 1)) > 0, Z.std((0, 1)), 1)
         q = Z.shape[2]
@@ -214,7 +214,8 @@ def main():
             flags.append(f'slow mixing, {title.split(" (")[0]}: {nf} of {len(rows)}; worst '
                          + '; '.join(f'{r["name"].split(" (")[0]} R-hat {r["rhat"]:.3f}, tau {r["tau"]:,.0f} sweeps' for r in rows[:3]))
     if tica:
-        say('\nslowest combinations of the parent faults\' log participation (TICA):')
+        say(f'\nslowest combinations of the parent faults\' log participation (TICA; kept draws: {len(ch)} chains x {per}, '
+            f'{kgap:.0f} sweeps apart):')
         for i, t in enumerate(tica):
             say(f'  component {i + 1}: tau {t["tau"]:,.0f} sweeps, R-hat {t["rhat"]:.3f}, effective draws {t["ess"]:,.0f}; loads on: '
                 + '; '.join(f'{n_} {c_:+.2f}' for n_, c_ in t['load']))

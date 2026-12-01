@@ -313,13 +313,18 @@ def reference_solutions():
     return [(os.path.join(s_, 'solution', 'rates.csv'), l_) for s_, l_ in zip(use, labels)], extra
 
 
+REFERENCE_LABEL = 'OpenSHA inversion'                 # a single reference solution's label in the figures
+
+
 def ref_args():
     """--reference for a fit figure, once per solution reference_solutions finds (looked for when each figure is drawn,
-    so a solution finished during the run counts): none, one (the figures as before) or two."""
+    so a solution finished during the run counts): none, one or two. One is labelled 'OpenSHA inversion' (since
+    2026-12-01, the user's request; the figures' own default label, NZSHM22, before)."""
     refs, _ = reference_solutions()
     a = []
     for f_, l_ in refs:
-        a += ['--reference', f_ if l_ is None else f'{f_}:{l_}']
+        l_ = l_ or REFERENCE_LABEL
+        a += ['--reference', f'{f_}:{l_}']
     return a
 
 
