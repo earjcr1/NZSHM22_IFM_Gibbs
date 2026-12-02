@@ -324,8 +324,11 @@ def main():
             + 'Colours only tell neighbouring rows apart.'
             + (' The axes are fixed by the targets and the best fit, the same for every model of these inputs; '
                'predictions beyond them sit on the edges.' if fixed else ''))
+    extra_old = 0.16 * max(2, textwrap.fill(note, 180, break_on_hyphens=False).count('\n'))   # the figure keeps this height
+    if kx:                                               # the note ends at the kept draws (2026-12-02, the user's request)
+        note = note[:note.index('Each x is one kept draw\'s prediction') + len('Each x is one kept draw\'s prediction')] + '.'
     note = textwrap.fill(note, 180, break_on_hyphens=False)
-    extra = 0.16 * max(2, note.count('\n'))           # room for the note: three lines at least, so that the panels keep their size
+    extra = 0.16 * max(1, note.count('\n') + 1)       # room for the note
     n_h = 4 + int(bars) + int(kx) + int(clipped) + len(refs)   # the legend's entries
     lc = 3 if n_h > 3 else n_h
     leg_pt = legend_height(7, 3) + 6                 # room for the fullest legend, whichever entries this one has, so
@@ -333,6 +336,15 @@ def main():
     sub_pt = 25.0 + 12.5 * max(0, len(refs) - 1)         # the subtitle's extra lines: each model's misfit on a line of its own (room for one reference's, with or without it; a line more for a second)
     tab = settings_lines(settings) if settings else None
     top_in, row_in, bot_in = 0.45 + (leg_pt + sub_pt) / 72, 5.6, 0.8 + extra   # figure layout, in inches
+    if len(data) == 1 and not tab:                       # no row label (2026-12-02): its room to the panels, the figure
+        top_in -= 0.22                                   # the margins above the legend and below the tick labels
+        bot_in -= 0.15                                   # tightened with it
+        row_in -= 0.25                                   # the square panels fix their own height: the figure shorter
+    # (a shorter note simply makes the figure shorter: the panels are square, their size set by the width)
+    leg_fit = legend_height(n_h, lc) + 6                 # the legend's own rows, not the fullest legend's (2026-12-02):
+    top_in -= (leg_pt - leg_fit) / 72                    # the rest to the panels, the figure the same height
+    # (the figure shorter by the same)
+    leg_pt = leg_fit
     if tab:
         top_in += max(0.0, 2 * len(tab) * 10.5 - 14.0) / 72
     fig, axs = plt.subplots(nrow, 2, figsize=(10.6, top_in + row_in * nrow + bot_in), squeeze=False, facecolor=SURFACE)
@@ -428,9 +440,9 @@ def main():
         above = 40 + sub_pt + (leg_pt if i == 0 else 0)          # the first row's settings sit above the legend
         if tab and i == 0:                               # the settings once, above the first row
             draw_settings(axs[i][0], tab, above)
-        else:
+        elif len(data) > 1:                              # each row's label only with several rows (2026-12-02, the user's
             axs[i][0].annotate(D['label'], (0, 1), xycoords='axes fraction', xytext=(0, above), textcoords='offset points',
-                               va='bottom', color=INK, fontsize=11.5, fontweight='bold')
+                               va='bottom', color=INK, fontsize=11.5, fontweight='bold')   # request: one repeated the title)
         axs[i][0].annotate(sub, (0, 1), xycoords='axes fraction', xytext=(0, 25), textcoords='offset points',
                            va='bottom', color=INK2, fontsize=9)
     few = MARK_BLUES[0], MARK_BLUES[2], MARK_BLUES[4]            # the legend shows a few of the colours

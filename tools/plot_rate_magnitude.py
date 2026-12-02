@@ -366,18 +366,21 @@ def main():
                          + ('; x\'s: each kept draw\'s bin totals, faint, so that where the draws gather shows darkest '
                             '(on the upper panel\'s axis mostly behind the dot; those beyond the lower one\'s sit on its '
                             'edges)' if kx else '') + '. '
-                         + ('Axes fixed by the targets and the best fit, the same for every model of these inputs. '
-                            if fixed else '')
-                         + (f'{pens[0]:,} ruptures removed in cleaning (penalised, or left out by a filter: rate 0 here) are not '
-                            'shown.' if len(pens) == 1 else
-                            'Ruptures removed in cleaning (penalised, or left out by a filter: rate 0 here) are not shown.'), int(15.5 * fig_w), break_on_hyphens=False)
-    n_h = 5 + int(bars) + int(kx) + len(refs) + int(any_low) + int(any(D.get('gr') is not None for D in data))
+                         + ('Axes fixed by the targets and the best fit, the same for every model of these inputs.'
+                            if fixed else ''), int(15.5 * fig_w), break_on_hyphens=False)   # (2026-12-02, the user's
+    # request: the ruptures removed in cleaning no longer named here; the table view keeps the count)
+    n_h = 5 + int(bars) + int(kx) + 2 * len(refs) + int(any_low) + int(any(D.get('gr') is not None for D in data))
     lc = n_h if n_h <= 4 else 2 if k_panels == 1 else 3          # columns: two under a single panel
     more = 0.168 * max(1, foot.count('\n'))           # room for the footnote, two lines at least, in inches
     leg_pt = legend_height(9, 2 if k_panels == 1 else 3) + 6   # room for the fullest legend (9 with MFD_GR_TAU's curves), whichever entries this
                                                          # one has, so that the panels keep their size
     sub_pt = 24.0 + 12.0 * max(0, len(refs) - 1)         # the subtitle's extra lines: each model's misfit on a line of its own (room for one reference's, with or without it; a line more for a second)
-    top_in, ratio_in, gap_in, main_in, bot_in = 0.9 + more_top + (leg_pt + sub_pt) / 72, 1.3, 0.22, 3.9, 0.78 + more   # in inches
+    titled = k_panels > 1 or bool(tab)                   # a panel title (each panel's label) only with several panels
+    # (2026-12-02, the user's request: a single panel's label repeated the figure's own; with the settings table there is
+    # none either way); the room it and the footnote's last sentence took goes to the rate axes, the figure the same size
+    more_old = 0.168 * max(1, foot.count('\n') + 1)
+    top_in, ratio_in, gap_in, main_in, bot_in = (0.9 - (0 if titled else 0.28)) + more_top + (leg_pt + sub_pt) / 72, 1.3, 0.22, 3.9, 0.78 + more   # in inches
+    main_in += (0 if titled else 0.28) + (more_old - more)
     H = top_in + ratio_in + gap_in + main_in + bot_in
     fig, axs = plt.subplots(2, k_panels, figsize=(fig_w, H), sharex='col', sharey='row', squeeze=False,
                             gridspec_kw=dict(height_ratios=[main_in, ratio_in]), facecolor=SURFACE)
@@ -408,6 +411,10 @@ def main():
         if low.any():
             ax.scatter(x[low], np.full(int(low.sum()), bottom), s=3.5, c=BLUE, alpha=0.25, linewidths=0, zorder=2,
                        clip_on=False)
+        for ref in refs:                             # each reference's own rupture rates (2026-12-02, the user's request):
+            vis = ref['m'] >= 10.0 ** bottom             # small squares at each rupture's x, those on the axis only
+            ax.scatter(x[vis], np.minimum(np.log10(ref['m'][vis]), cap), s=3.6 if ref['k'] == 0 else 3.1, marker=ref['marker'],
+                       c=ref['ink'], linewidths=0, alpha=0.85, zorder=2.4)
         ax.hlines(np.log10(R), lo + 0.06 * w, lo + 0.94 * w, colors=INK, lw=1.0, zorder=3)
         if D.get('gr') is not None:                  # MFD_GR_TAU: the drawn G-R curves, 16-84% and median, on both panels
             xc, gq = lo + 0.5 * w, D['gr']['q']
@@ -446,7 +453,7 @@ def main():
         nz = int((D['m'] == 0).sum())
         if tab and ax is axs[0][0]:                      # the settings once, above the first panel
             draw_settings(ax, tab, 20 + sub_pt + leg_pt + title_pt)
-        if not tab or k_panels > 1:                      # several panels: each one's title
+        if k_panels > 1:                                 # several panels: each one's title
             ax.set_title(D['label'], loc='left', color=INK, fontsize=11.5, fontweight='bold', pad=20 + sub_pt + leg_pt)
         ax.annotate(f'{"model" if single else "mean model"} over the {B} bins: {misfit_text(D["chi2"], fig=True)}\n'
                     + ''.join(f'{ref["label"]}: {misfit_text(ref["chi2"], fig=True)}\n' for ref in refs)
@@ -476,6 +483,9 @@ def main():
     for ref in refs:
         handles.append(Line2D([], [], ls='none', marker=ref['marker'], ms=6 if ref['k'] == 0 else 5.5, mfc=ref['ink'],
                               mec=SURFACE, mew=1.0, label=f'bin total of {ref["label"]}'))
+        n_vis = int((ref['m'] >= 10.0 ** bottom).sum())
+        handles.append(Line2D([], [], ls='none', marker=ref['marker'], ms=2.2, mfc=ref['ink'], mec=ref['ink'], alpha=0.85,
+                              label=f'rupture: rate in {ref["label"]} ({n_vis:,} above 1e{bottom:g})'))
     handles.append(Patch(facecolor=BAND, edgecolor='none', label='lower panel: within one uncertainty of the target'))
     handles.append(Line2D([], [], color=MUTED, lw=0.9, ls=(0, (4, 3)), label=f'slab floor (1e{floor:g})'))
     if any_low:

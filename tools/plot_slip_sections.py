@@ -589,7 +589,7 @@ def main():
     leg_in = (legend_height(1, 1) + 6) / 72              # the legend (one row), between the settings and the subtitle
     halo = [pe.Stroke(linewidth=2.2, foreground=SURFACE), pe.Normal()]   # the outline stands out over dark bars
 
-    def grid(note, title_lines, n, ncol):
+    def grid(note, title_lines, n, ncol, note_size=None):
         """A figure for n panels, ncol across, their titles title_lines lines high: (the figure, its panels in order,
         styled, with the unused ones hidden, its width and height in inches, the note wrapped)."""
         nrow = -(-n // ncol)
@@ -600,10 +600,12 @@ def main():
         note = textwrap.fill(note, int((fw - 0.5) * 17), break_on_hyphens=False)   # the first titles
         note_h = 0.12 + 0.15 * (note.count('\n') + 1)
         bot_h = note_h + 0.5                             # the note, the lowest panels' ticks and label
-        H_ = top_h + nrow * ax_h + (nrow - 1) * gap_h + bot_h
+        nl_ = textwrap.fill(note_size, int((fw - 0.5) * 17), break_on_hyphens=False).count('\n') + 1 if note_size else 0
+        ax_h_ = ax_h + (0.15 * max(0, nl_ - note.count('\n') - 1) / nrow)   # a shorter note's room to the
+        H_ = top_h + nrow * ax_h_ + (nrow - 1) * gap_h + bot_h                           # panels, the figure the same
         f_, ax_ = plt.subplots(nrow, ncol, figsize=(fw, H_), sharex=True, squeeze=False, facecolor=SURFACE)
         f_.subplots_adjust(left=0.8 / fw, right=1 - 0.2 / fw, top=1 - top_h / H_, bottom=bot_h / H_,
-                           hspace=gap_h / ax_h, wspace=0.18)   # room for each panel's tick labels and title
+                           hspace=gap_h / ax_h_, wspace=0.18)   # room for each panel's tick labels and title
         panels = [a_ for row in ax_ for a_ in row]
         for a_ in panels[n:]:
             a_.set_visible(False)
@@ -632,7 +634,7 @@ def main():
         f_.savefig(path_, dpi=150, facecolor=SURFACE)
         print(f'wrote {path_}')
 
-    def figures(path_, draw, title_lines, title, subtitle, legend, note, ylabel, xlabel, table):
+    def figures(path_, draw, title_lines, title, subtitle, legend, note, ylabel, xlabel, table, note_size=None):
         """The panels, drawn by draw(panel, column), in two figures for readability: the first 18 six across (path_ with
         _1), the rest in three rows (_2); and the table view once, path_ with .txt.  The single figure path_ itself, as
         this script wrote it before, is removed."""
@@ -642,7 +644,7 @@ def main():
         parts = [list(range(min(N, 18)))] + ([list(range(18, N))] if N > 18 else [])
         for p_, ks in enumerate(parts, 1):
             ncol = 6 if p_ == 1 else -(-len(ks) // 3)
-            f_, panels, fw, H_, note_ = grid(note, title_lines, len(ks), ncol)
+            f_, panels, fw, H_, note_ = grid(note, title_lines, len(ks), ncol, note_size)
             for i, (a_, k) in enumerate(zip(panels, ks)):
                 draw(a_, k)
                 if i % ncol == 0:
@@ -796,6 +798,10 @@ def main():
                  + (' The black outline is the same for ' + ' and the dashed red one for '.join(
                     f'{ref["label"]}\'s rates' for ref in refs) + (', a single model, which compares with a single draw.'
                     if len(refs) == 1 else '; each is a single model, which compares with a single draw.') if refs else ''))
+        note3_size = note3                               # the figure keeps the long note's height, its room to the panels
+        note3 = (f'Each x: one kept draw\'s total rate in a {mw:g}-wide magnitude bin; circle: their mean; strip at 0: the '
+                 'share of draws with none on' + ''.join(f'; {"black" if r_["k"] == 0 else "dashed red"} outline: '
+                                                          f'{r_["label"]}' for r_ in refs) + '.')   # one line (2026-12-02)
         nsl = len(edges) - 1
         dm, has = [], []
         for k, i in enumerate(idx):                      # per column: draws x bins, the totals of its ruptures on
@@ -866,7 +872,7 @@ def main():
     figures(out3, draw_magnitudes, 3 if len(refs) <= 1 else 3 + len(refs), f'Rupture rates of each {each} by magnitude{ordered}',
             f'The ruptures crossing each {unit} of {os.path.basename(out)}: their posterior mean rates'
             + ''.join(f' and {ref["label"]}\'s' for ref in refs) + ' summed by magnitude bin; panels in that figure\'s '
-            'order', leg3, note3, 'rate per year', 'magnitude', lines3)
+            'order', leg3, note3, 'rate per year', 'magnitude', lines3, note_size=note3_size if ons is not None else None)
 
 
 if __name__ == '__main__':
