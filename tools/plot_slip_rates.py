@@ -70,6 +70,7 @@ import textwrap
 
 import numpy as np
 
+from cru_common import frozen_axes
 from cru_common import geo_parts, misfit_log_weight, misfit_parts, misfit_text, split_weights
 from cru_common import (MARK_BLUES, MARK_BLUES_CYCLE, axis_span, best_fit_rates, darker, draw_xs, FIG_MAX_DRAWS, kept_draws, kept_predictions,
                         legend_above, legend_height, load_problem, neighbour_colours, reference_list, run_predictions,
@@ -116,6 +117,7 @@ def main():
     ap = argparse.ArgumentParser(description='Slip-rate targets against the mean model (see the module docstring).')
     ap.add_argument('sets', nargs='+', metavar='VECTORS[:LABEL]', help='rate vectors (<prior folder>/rate_vectors)')
     ap.add_argument('--problem', default='cru_clean.npz', help='the cleaned problem (default cru_clean.npz)')
+    ap.add_argument('--axes', default='auto', help="frozen axes: 'auto' (data/figure_axes_*.json for this problem, if one matches), 'none', or a file")
     ap.add_argument('--out', default=None, help='figure (default: fig_slip_rates.png next to the first rate vectors)')
     ap.add_argument('--slip-block', default='S', help='the slip-rate row group (default S)')
     ap.add_argument('--label', type=int, default=3, help='label this many sections furthest from their targets (default 3)')
@@ -132,6 +134,7 @@ def main():
     out = a.out or os.path.join(os.path.dirname(sets[0][0]) or '.', 'fig_slip_rates.png')
 
     P = load_problem(a.problem)
+    frozen_axes(P, a.axes, a.out, 'fig_slip_rates.png')
     if a.slip_block not in P['block_names']:
         raise SystemExit(f'no row block named {a.slip_block!r}; the blocks are {list(P["block_names"])}')
     rows = np.flatnonzero(P['block'] == P['block_names'].index(a.slip_block))

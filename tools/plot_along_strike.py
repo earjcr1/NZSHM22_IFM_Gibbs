@@ -39,6 +39,7 @@ import re
 import numpy as np
 import scipy.sparse as sp
 
+from cru_common import frozen_axes
 from cru_common import MARK_BLUES, mark_blues_cmap, REF_INKS, find_rupture_set, load_problem, load_rates
 
 SURFACE, INK, INK2, MUTED, GRID, AXIS = '#fcfcfb', '#0b0b0b', '#52514e', '#898781', '#e1e0d9', '#c3c2b7'
@@ -112,6 +113,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('vectors', help='the rate vectors (<prior folder>/rate_vectors.npz)')
     ap.add_argument('--problem', default='cru_clean.npz')
+    ap.add_argument('--axes', default='auto', help="frozen axes: 'auto' (data/figure_axes_*.json for this problem, if one matches), 'none', or a file")
     ap.add_argument('--ruptures', default=None, help='the OpenSHA rupture set (default: the run\'s, from its config)')
     ap.add_argument('--named', default=None, help='named faults (default: the rupture set\'s named_faults.json)')
     ap.add_argument('--config', default=None, help='the run\'s workflow_config.json (default: beside the rate vectors, or --problem)')
@@ -136,6 +138,7 @@ def main():
     outdir = a.outdir or os.path.join(prior, 'along_strike')
     os.makedirs(outdir, exist_ok=True)
     P = load_problem(a.problem)
+    frozen_axes(P, a.axes)
 
     props, tr = subsection_geometry(rd)
     nsub = len(props)

@@ -26,6 +26,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cru_common import frozen_axes
 from cru_common import (find_rupture_set, load_problem, reference_list, run_predictions, slip_pdf_modes)  # noqa: E402
 from csep_region import surface  # noqa: E402  (each fault plane projected to the surface)
 
@@ -66,6 +67,7 @@ def main():
     ap = argparse.ArgumentParser(description='Maps of the slip-rate misfit (see the module docstring).')
     ap.add_argument('runs', nargs='+', help='the gibbs.py runs whose recorded predictions give the posterior')
     ap.add_argument('--problem', default='cru_clean.npz')
+    ap.add_argument('--axes', default='auto', help="frozen axes: 'auto' (data/figure_axes_*.json for this problem, if one matches), 'none', or a file")
     ap.add_argument('--ruptures', required=True, help='the OpenSHA rupture set (fault_sections.geojson)')
     ap.add_argument('--slip-block', default='S')
     ap.add_argument('--reference', action='append', default=[], help='RATES[:LABEL]: a reference model; given more than '
@@ -76,6 +78,7 @@ def main():
     a = ap.parse_args()
     out = a.out or os.path.join(os.path.dirname(a.runs[0]) or '.', 'fig_slip_map.png')
     P = load_problem(a.problem)
+    frozen_axes(P, a.axes, a.out, 'fig_slip_map.png')
     rows = np.flatnonzero(P['block'] == list(P['block_names']).index(a.slip_block))
     rd = find_rupture_set(a.ruptures)
     if rd is None:

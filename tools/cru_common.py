@@ -475,6 +475,65 @@ GROUP_MISFIT_MODES = {'slip': {'linear': 'split', 'log10': 'log10', 'half': 'spl
 
 
 CFM_CSV = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'NZ_CFM_v1_0.csv')
+FIGURE_AXES_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data')
+
+
+def frozen_axes(P, spec='auto', out=None, name=None):
+    """Fixed axes for the fit figures (2026-12-02, the user's request: the deck's H1/H2 axes as the go-tos): every figure a
+    script then saves whose file name a frozen-axes file lists gets that file's limits, scales, ticks and colour limits on
+    its panels (in order; sizes and positions are the script's own, so the settings table keeps its room). spec 'auto':
+    data/figure_axes_*.json whose problem (rows, ruptures kept, rupture set size) matches P's; 'none': off; or a file.
+    out, name: the script's --out and its default file name, so that a figure saved under another name (and the figures
+    named after it, e.g. fig_slip_sections_ruptures_1.png) is matched by the default one's name.
+    Returns the file used, or None. A figure whose panel count differs is left as drawn."""
+    import glob
+    import json
+    if spec in (None, 'none'):
+        return None
+    sig = dict(rows=int(P['G'].shape[0]), ruptures=int(P['G'].shape[1]), raw_ruptures=int(P['raw_shape'][1]) if P.get('raw_shape') is not None else None)
+    files = sorted(glob.glob(os.path.join(FIGURE_AXES_DIR, 'figure_axes_*.json'))) if spec == 'auto' else [spec]
+    use = None
+    for f_ in files:
+        J = json.load(open(f_))
+        if spec != 'auto' or J.get('problem') == sig:
+            use = (f_, J)
+            break
+    if use is None:
+        return None
+    from matplotlib.figure import Figure
+    if getattr(Figure.savefig, '_frozen', False):
+        Figure.savefig = Figure.savefig._orig
+    orig = Figure.savefig
+    figs = use[1]['figures']
+
+    def savefig(self, fname, *a, **k):
+        n = os.path.basename(str(fname))
+        if out and name:
+            s0, s1 = os.path.splitext(os.path.basename(str(out)))[0], os.path.splitext(name)[0]
+            if n.startswith(s0):
+                n = s1 + n[len(s0):]
+        r = figs.get(n)
+        if r is not None and len(r['axes']) == len(self.axes):
+            for ax, s in zip(self.axes, r['axes']):
+                ax.set_xscale(s['xs'])
+                ax.set_yscale(s['ys'])
+                if s['xtl'] and any(s['xtl']):
+                    ax.set_xticks(s['xt'], labels=s['xtl'])
+                if s['ytl'] and any(s['ytl']):
+                    ax.set_yticks(s['yt'], labels=s['ytl'])
+                ax.set_xlim(*s['xl'])
+                ax.set_ylim(*s['yl'])
+                ms = [m for m in list(ax.collections) + list(ax.images) if hasattr(m, 'get_clim') and m.get_array() is not None]
+                for m, cl in zip(ms, s['cl']):
+                    m.set_clim(*cl)
+        elif r is not None:
+            print(f'frozen axes ({os.path.basename(use[0])}): {os.path.basename(str(fname))} has {len(self.axes)} panels, '
+                  f'the file {len(r["axes"])}: drawn with its own axes')
+        return orig(self, fname, *a, **k)
+    savefig._frozen, savefig._orig = True, orig
+    Figure.savefig = savefig
+    print(f'frozen axes: {os.path.basename(use[0])} (the figures it lists drawn on its axes)')
+    return use[0]
 # the NZ Community Fault Model v1.0 as CSV (Name, SR_pref, SR_min, SR_max, ...; the user's conversion of NZ_CFM_v1_0.xlsx),
 # kept in the repository since 2026-11-09 in place of the notebook's CFM_FILE: preliminaries.py --cfm-sliprates, timeframe_sliprates.py
 

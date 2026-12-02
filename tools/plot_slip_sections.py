@@ -90,6 +90,7 @@ import textwrap
 import numpy as np
 import scipy.sparse as sp
 
+from cru_common import frozen_axes
 from cru_common import (MARK_BLUES, MARK_BLUES_CYCLE, darker, draw_xs, figure_legend, FIG_MAX_DRAWS, as_dense, kept_draws, kept_predictions, legend_above,
                         legend_height, load_problem, magnitude_bins, neighbour_colours, reference_list,
                         run_predictions, run_settings, settings_lines, slip_sections)
@@ -223,6 +224,7 @@ def main():
                                              'one column each (see the module docstring).')
     ap.add_argument('vectors', metavar='VECTORS[:LABEL]', help='rate vectors (<prior folder>/rate_vectors)')
     ap.add_argument('--problem', default='cru_clean.npz', help='the cleaned problem (default cru_clean.npz)')
+    ap.add_argument('--axes', default='auto', help="frozen axes: 'auto' (data/figure_axes_*.json for this problem, if one matches), 'none', or a file")
     ap.add_argument('--out', default=None, help='figure (default: fig_slip_sections.png next to the rate vectors)')
     ap.add_argument('--ruptures', default=None, help="an OpenSHA rupture set's folder (with fault_sections.geojson): its "
                     "named faults are drawn (its named_faults.json), and sections are named after their parent fault "
@@ -252,6 +254,7 @@ def main():
         raise SystemExit('--pick and --sections choose slip-rate sections, --named named faults: give one or the other')
 
     P = load_problem(a.problem)
+    frozen_axes(P, a.axes, a.out, 'fig_slip_sections.png')
     if a.slip_block not in P['block_names']:
         raise SystemExit(f'no row block named {a.slip_block!r}; the blocks are {list(P["block_names"])}')
     rows = np.flatnonzero(P['block'] == P['block_names'].index(a.slip_block))

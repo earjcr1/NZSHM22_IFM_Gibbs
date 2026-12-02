@@ -67,6 +67,7 @@ import textwrap
 import numpy as np
 from scipy.stats import spearmanr
 
+from cru_common import frozen_axes
 from cru_common import (best_fit_rates, darker, draw_xs, FIG_MAX_DRAWS, kept_draws, kept_predictions, legend_above, legend_height,
                         load_problem, magnitude_bins, reference_list, REF_OFFSETS, run_predictions, run_config, figure_settings, settings_lines,
                         gr_curves, gr_joint_misfit, gr_run_draws, gr_tau_label)
@@ -118,6 +119,7 @@ def main():
     ap = argparse.ArgumentParser(description='Rates by magnitude (see the module docstring).')
     ap.add_argument('sets', nargs='+', metavar='VECTORS[:LABEL]', help='rate vectors (<prior folder>/rate_vectors)')
     ap.add_argument('--problem', default='cru_clean.npz', help='the cleaned problem (default cru_clean.npz)')
+    ap.add_argument('--axes', default='auto', help="frozen axes: 'auto' (data/figure_axes_*.json for this problem, if one matches), 'none', or a file")
     ap.add_argument('--out', default=None, help='figure (default: fig_rate_magnitude.png next to the first rate vectors)')
     ap.add_argument('--lowest-bin', type=float, default=6.8, help='lower magnitude edge of the lowest bin row left after '
                     'cleaning (default 6.8)')
@@ -144,6 +146,7 @@ def main():
     floor, w = float(a.diag_floor), float(a.bin_width)
 
     P = load_problem(a.problem)
+    frozen_axes(P, a.axes, a.out, 'fig_rate_magnitude.png')
     Gr = P['G'].tocsr()
     n = Gr.shape[1]
     keep_c = np.asarray(P['keep_cols'])

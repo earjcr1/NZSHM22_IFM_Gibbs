@@ -66,6 +66,7 @@ import textwrap
 
 import numpy as np
 
+from cru_common import frozen_axes
 from cru_common import (MARK_BLUES, MARK_BLUES_CYCLE, axis_span, best_fit_rates, darker, draw_xs, FIG_MAX_DRAWS, kept_draws, kept_predictions,
                         legend_above, legend_height, load_problem, neighbour_colours, reference_list, run_predictions,
                         run_config, figure_settings, settings_lines)
@@ -112,6 +113,7 @@ def main():
     ap = argparse.ArgumentParser(description='Paleo-rate targets against the model (see the module docstring).')
     ap.add_argument('sets', nargs='+', metavar='VECTORS[:LABEL]', help='rate vectors (<prior folder>/rate_vectors)')
     ap.add_argument('--problem', default='cru_clean.npz', help='the cleaned problem (default cru_clean.npz)')
+    ap.add_argument('--axes', default='auto', help="frozen axes: 'auto' (data/figure_axes_*.json for this problem, if one matches), 'none', or a file")
     ap.add_argument('--out', default=None, help='figure (default: fig_paleo_rates.png next to the first rate vectors)')
     ap.add_argument('--paleo-block', default=None, help='the paleo row group (default: every row in neither the slip-rate '
                     'nor the magnitude-bin group whose target is positive)')
@@ -131,6 +133,7 @@ def main():
     out = a.out or os.path.join(os.path.dirname(sets[0][0]) or '.', 'fig_paleo_rates.png')
 
     P = load_problem(a.problem)
+    frozen_axes(P, a.axes, a.out, 'fig_paleo_rates.png')
     names = list(P['block_names'])
     Gr = P['G'].tocsr()
     nonempty = np.diff(Gr.indptr) > 0
