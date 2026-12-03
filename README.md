@@ -1,4 +1,4 @@
-# Posterior sampling of NZSHM22 rupture rates
+# Gibbs sampling of the NZSHM22 rupture-rate model space
 
 This workflow samples the Bayesian posterior of the annual rate of every rupture in an NZSHM22 rupture set, from the same constraints and a stated prior, with an exact Gibbs sampler. It is an alternative to the NZSHM22 inversion summarized below.
 
